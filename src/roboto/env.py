@@ -76,6 +76,14 @@ class RobotoEnvKey(StrEnum):
     ActionParametersFile = f"{ROBOTO_ENV_VAR_PREFIX}ACTION_PARAMETERS_FILE"
     """Path to a JSON file of the invocation's parameter values, with the action's defaults filled in."""
 
+    ActionParametersInEnv = f"{ROBOTO_ENV_VAR_PREFIX}ACTION_PARAMETERS_IN_ENV"
+    """``1`` when the invocation's parameter values are in the environment instead of in files.
+
+    Each parameter's value is then in ``ROBOTO_PARAM_<name>``, and the value of each secret a parameter names is in
+    ``ROBOTO_SECRET_<name>``; Roboto writes no parameters file and no secrets file. Roboto sets it for code that runs
+    on the light runner, and for a Python action on the container runner's pre-started tasks.
+    :py:meth:`~roboto.action_runtime.InvocationContext.from_env` reads it to decide where parameters come from."""
+
     ActionRuntimeConfigDir = f"{ROBOTO_ENV_VAR_PREFIX}ACTION_RUNTIME_CONFIG_DIR"
     """Directory of the invocation's runtime configuration.
 
@@ -172,6 +180,18 @@ class RobotoEnvKey(StrEnum):
         """
         return f"{ROBOTO_ENV_VAR_PREFIX}PARAM_{param_name}"
 
+    @staticmethod
+    def for_secret_parameter(param_name: str) -> str:
+        """Return the name of the environment variable that holds the secret value of parameter ``param_name``.
+
+        Roboto sets one such variable, ``ROBOTO_SECRET_<param_name>``, for each parameter whose value names a secret,
+        when ``ROBOTO_ACTION_PARAMETERS_IN_ENV`` is ``1``.
+
+        Args:
+            param_name: Name of the action parameter.
+        """
+        return f"{ROBOTO_ENV_VAR_PREFIX}SECRET_{param_name}"
+
 
 _roboto_env_instance: typing.Optional["RobotoEnv"] = None
 
@@ -204,6 +224,11 @@ class RobotoEnv(pydantic_settings.BaseSettings):
 
     action_parameters_file: typing.Optional[str] = pydantic.Field(default=None, alias="ROBOTO_ACTION_PARAMETERS_FILE")
     """Path to a JSON file of the invocation's parameter values, from ``ROBOTO_ACTION_PARAMETERS_FILE``."""
+
+    action_parameters_in_env: bool = pydantic.Field(default=False, alias="ROBOTO_ACTION_PARAMETERS_IN_ENV")
+    """Whether the invocation's parameter values are in the environment, from ``ROBOTO_ACTION_PARAMETERS_IN_ENV``.
+
+    ``False`` when the variable is unset."""
 
     action_runtime_config_dir: typing.Optional[str] = pydantic.Field(
         default=None, alias="ROBOTO_ACTION_RUNTIME_CONFIG_DIR"

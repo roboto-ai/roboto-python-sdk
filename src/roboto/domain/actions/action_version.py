@@ -13,21 +13,23 @@ import typing
 import pydantic
 
 from ...compat import StrEnum
-from .action_record import ActionParameter
+from .action_record import ActionParameter, ContainerParameters
 from .launch_requirements import EgressPosture, LaunchRequirements
 
 DEFAULT_RELEASE_GRANTS: tuple[str, ...] = ("*:read",)
 """The grants a release states when its author names none: its runs may read, and change nothing."""
 
 
-class Substrate(StrEnum):
-    """The compute an action release runs on."""
+class Runner(StrEnum):
+    """The runner a release's runs execute on. Roboto chooses it when the release is published."""
 
-    Fargate = "fargate"
-    """A container started from the release's image, configured by :py:class:`FargateSubstrateConfig`."""
+    Light = "light"
+    """The light runner: a lightweight virtual machine that runs the release's Python code in Roboto's Python
+    environment."""
 
-    Microvm = "microvm"
-    """A lightweight virtual machine, which runs the release's Python payload."""
+    Container = "container"
+    """The container runner: a container started from the release's image, or from Roboto's Python image for a
+    release that ships only Python code."""
 
 
 class Arch(StrEnum):
@@ -38,7 +40,7 @@ class Arch(StrEnum):
 
 
 class GpuSpec(pydantic.BaseModel):
-    """A GPU request. Only substrates that can attach a GPU accept one."""
+    """A GPU request. Only runners that can attach a GPU accept one."""
 
     count: int = 1
     """How many GPUs."""
@@ -50,59 +52,36 @@ class GpuSpec(pydantic.BaseModel):
 class ComputeShape(pydantic.BaseModel):
     """The resources each run of a release gets by default.
 
-    The platform rounds a shape to the nearest one the substrate offers, or refuses it.
+    Roboto rounds a shape up to the nearest one the release's runner offers, or refuses it.
     """
 
     memory_mib: int = pydantic.Field(gt=0)
     """Memory in MiB."""
 
     vcpu: typing.Optional[float] = None
-    """Whole or fractional vCPUs, for example ``0.25``, ``0.5`` or ``2``. Unset, the substrate derives it from
+    """Whole or fractional vCPUs, for example ``0.25``, ``0.5`` or ``2``. Unset, the runner derives it from
     ``memory_mib``."""
 
     storage_gib: typing.Optional[int] = None
-    """Ephemeral disk in GiB. Only substrates with a storage dimension, such as Fargate, accept it."""
+    """Ephemeral disk in GiB. Only the container runner accepts it."""
 
     arch: typing.Optional[Arch] = None
-    """CPU architecture. Unset means the substrate's native one."""
+    """CPU architecture. Unset means the runner's native one."""
 
     gpu: typing.Optional[GpuSpec] = None
-    """A GPU, on substrates that offer one."""
+    """A GPU, on runners that offer one."""
 
 
-class FargateSubstrateConfig(pydantic.BaseModel):
-    """How to start a :py:attr:`Substrate.Fargate` release's container."""
+class _OutputTargetBase(pydantic.BaseModel):
+    """Base of ``DatasetOutputTarget`` and ``ArtifactOutputTarget``. It counts ``kind`` as set, so a request body that
+    holds only the fields its caller set still says which of the two it carries."""
 
-    substrate: typing.Literal[Substrate.Fargate] = Substrate.Fargate
-
-    entry_point: typing.Optional[list[str]] = None
-    """Overrides the image's ``ENTRYPOINT``."""
-
-    command: typing.Optional[list[str]] = None
-    """Overrides the image's ``CMD``."""
-
-    env_vars: dict[str, str] = pydantic.Field(default_factory=dict)
-    """Environment variables set in the container."""
-
-    workdir: typing.Optional[str] = None
-    """Overrides the image's working directory."""
+    def model_post_init(self, context: typing.Any, /) -> None:
+        self.model_fields_set.add("kind")
 
 
-class MicrovmSubstrateConfig(pydantic.BaseModel):
-    """Configuration for a :py:attr:`Substrate.Microvm` release. It has no settings."""
-
-    substrate: typing.Literal[Substrate.Microvm] = Substrate.Microvm
-
-
-SubstrateConfig = typing.Annotated[
-    typing.Union[FargateSubstrateConfig, MicrovmSubstrateConfig],
-    pydantic.Field(discriminator="substrate"),
-]
-"""Substrate-specific configuration; its ``substrate`` must match the release's."""
-
-
-class DatasetOutputTarget(pydantic.BaseModel):
-    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` into a dataset. Needs a substrate that runs Roboto's sidecar."""
+class DatasetOutputTarget(_OutputTargetBase):
+    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` into a dataset. Only the container runner collects into a dataset."""
 
     kind: typing.Literal["dataset"] = "dataset"
 
@@ -110,8 +89,8 @@ class DatasetOutputTarget(pydantic.BaseModel):
     """The dataset outputs are uploaded to."""
 
 
-class ArtifactOutputTarget(pydantic.BaseModel):
-    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` as artifacts of that invocation. Every substrate supports it."""
+class ArtifactOutputTarget(_OutputTargetBase):
+    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` as artifacts of that invocation. Every runner supports it."""
 
     kind: typing.Literal["artifacts"] = "artifacts"
 
@@ -152,13 +131,12 @@ class ReleaseExecutable(pydantic.BaseModel):
 
 
 class CreateReleaseRequest(pydantic.BaseModel):
-    """Request payload to publish an action release: what it runs, on what, and with which defaults.
+    """Request payload to publish an action release: what it runs and with which defaults.
 
-    Releases are immutable and numbered. Publishing one never changes what an existing release runs.
+    Releases are immutable and numbered. Publishing one never changes what an existing release runs. Roboto
+    chooses the release's :py:class:`Runner`: the light runner for a release that ships only Python code and fits
+    it, the container runner otherwise.
     """
-
-    substrate: Substrate
-    """The compute the release runs on."""
 
     executable: ReleaseExecutable
     """What the release runs."""
@@ -182,17 +160,21 @@ class CreateReleaseRequest(pydantic.BaseModel):
     parameters: list[ActionParameter] = pydantic.Field(default_factory=list)
     """Parameters each invocation may set."""
 
-    substrate_config: typing.Optional[SubstrateConfig] = None
-    """Substrate-specific configuration, such as a Fargate container's command."""
+    container: typing.Optional[ContainerParameters] = None
+    """How to start the release's container: its entry point, command, environment variables and working
+    directory. Setting it runs the release on the container runner."""
 
-    requires_downloaded_inputs: bool = True
-    """Whether a run's input files are downloaded before it starts."""
+    requires_downloaded_inputs: typing.Optional[bool] = None
+    """Whether a run's input files are downloaded before it starts. ``True`` runs the release on the container
+    runner. ``None``, the default, lets Roboto decide by runner: the container runner downloads them, and the light
+    runner, which has no disk to download them onto, does not, so the action's code reads its inputs through the
+    SDK. The version Roboto publishes records what it decided."""
 
     output: typing.Optional[OutputTarget] = None
     """Where runs collect their outputs. Unset, they collect nothing."""
 
     egress: typing.Optional[EgressPosture] = None
-    """Whether runs may reach the public internet. Unset, the substrate's default applies. An invocation
+    """Whether runs may reach the public internet. Unset, the runner's default applies. An invocation
     may override it."""
 
     launch_requirements: typing.Optional[LaunchRequirements] = None
@@ -201,6 +183,18 @@ class CreateReleaseRequest(pydantic.BaseModel):
     version: typing.Optional[str] = None
     """The version number to publish, for example ``"1.2.0"``. For an action's first release it defaults
     to ``"1.0.0"``; for a later release, to a patch bump of the highest number the action has used."""
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _names_no_runner(cls, data: typing.Any) -> typing.Any:
+        if isinstance(data, dict):
+            named = sorted(key for key in ("substrate", "substrate_config", "runner") if key in data)
+            if named:
+                raise ValueError(
+                    f"{', '.join(named)} cannot be set: Roboto chooses the runner. Container settings go in "
+                    "'container'."
+                )
+        return data
 
 
 class CreateVersionedActionRequest(pydantic.BaseModel):
@@ -247,8 +241,8 @@ class ActionVersion(pydantic.BaseModel):
     digest: str
     """Hash of the release's content."""
 
-    substrate: Substrate
-    """The compute the release runs on."""
+    runner: Runner
+    """The runner the release's runs execute on, as Roboto chose it."""
 
     grants: list[str]
     """What the release's runs may do; see :py:attr:`CreateReleaseRequest.grants`."""
@@ -262,8 +256,8 @@ class ActionVersion(pydantic.BaseModel):
     shape: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Default resources per run, in :py:class:`ComputeShape`'s fields."""
 
-    substrate_config: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
-    """Substrate-specific configuration."""
+    container: typing.Optional[ContainerParameters] = None
+    """How the release's container starts; unset on a release that configures none."""
 
     timeout_s_default: typing.Optional[int] = None
     """Default run timeout in seconds. Unset, each run gets its organization's default."""

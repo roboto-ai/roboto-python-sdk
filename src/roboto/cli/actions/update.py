@@ -33,7 +33,6 @@ from .release_flags import overlay_release_flags
 RELEASE_ARGS = (
     "image",
     "payload",
-    "substrate",
     "timeout",
     "put_parameters",
     "remove_parameters",
@@ -73,12 +72,11 @@ def build_release(args: argparse.Namespace, latest: actions.ActionVersion) -> ac
     base = {
         **latest.model_dump(
             include={
-                "substrate",
                 "shape",
                 "timeout_s_default",
                 "grants",
                 "parameters",
-                "substrate_config",
+                "container",
                 "requires_downloaded_inputs",
                 "output",
                 "egress",

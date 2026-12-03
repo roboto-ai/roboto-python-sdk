@@ -6,6 +6,7 @@
 
 import collections.abc
 import pathlib
+import re
 import typing
 
 import pathspec
@@ -49,16 +50,27 @@ def join_within(directory: pathlib.Path, relative_path: str) -> pathlib.Path:
 
 
 def path_to_pattern(path: str) -> str:
-    """Return ``path`` with ``[`` and ``]`` escaped, so a Gitignore-style pattern made from it matches them literally.
+    """Build a Gitignore-style pattern that selects only ``path``.
 
-    Other wildcard characters, such as ``*`` and ``?``, are not escaped and still match as wildcards.
+    Escapes the wildcard characters ``\\``, ``[``, ``]``, ``*`` and ``?``, a leading ``!`` or ``#``, and leading and
+    trailing whitespace. A path with no ``/`` gets a leading ``/``, which anchors it at the dataset root, since a
+    pattern with no ``/`` matches at any depth. For a directory, the pattern also selects every file under it.
 
     Args:
-        path: Path to escape.
+        path: Path relative to its dataset, such as ``logs/run[1].bag``.
+
+    Examples:
+        >>> path_to_pattern("run[1].bag")
+        '/run\\\\[1\\\\].bag'
     """
-    escaped = path.replace("[", "\\[")
-    escaped = escaped.replace("]", "\\]")
-    return escaped
+    pattern = re.sub(r"([\\\[\]*?])", r"\\\1", path)
+    # Matching strips unescaped trailing whitespace, and a backslash escapes only a space; a one-character bracket
+    # expression keeps any whitespace character.
+    body = pattern.rstrip()
+    pattern = body + "".join(f"[{char}]" for char in pattern[len(body) :])
+    if pattern[:1] in ("!", "#") or pattern[:1].isspace():
+        pattern = "\\" + pattern
+    return pattern if "/" in path else "/" + pattern
 
 
 def excludespec_from_patterns(
@@ -159,9 +171,9 @@ def pattern_to_like_value(pattern: str) -> str:
 
     Each ``**/*``, ``**`` and ``*`` becomes ``%``, which matches any run of characters, ``/`` included, so ``*``
     matches across directories here as ``**`` does. Nothing else is translated: ``?`` and ``[...]`` stay as written, a
-    pattern with no wildcard matches only that exact path rather than a file of that name in any directory, and ``_``
-    and ``%`` in the pattern act as ``LIKE`` wildcards. ``patterns_to_condition_group`` converts each pattern through
-    it, so most code never calls it.
+    pattern with no wildcard matches only that exact path rather than a file of that name in any directory, ``_``
+    and ``%`` in the pattern act as ``LIKE`` wildcards, and ``\\`` makes the next character literal. The value
+    therefore does not follow Gitignore rules; to match paths by them, use :py:func:`pathspec_from_patterns`.
 
     Args:
         pattern: Pattern to convert.
@@ -177,9 +189,8 @@ def patterns_to_condition_group(
 ) -> ConditionGroup:
     """Build a condition group that compares a path field against each of several Gitignore-style patterns.
 
-    Roboto calls this when a caller lists a dataset's files with include or exclude patterns. Roboto treats an empty
-    pattern list as no filter and does not call this for it. Each pattern is converted by ``pattern_to_like_value``,
-    so it matches as that function describes.
+    Each pattern is converted by ``pattern_to_like_value``, so the conditions approximate the patterns and do not
+    follow Gitignore rules.
 
     Args:
         patterns: Patterns to compare against. Must not be empty.

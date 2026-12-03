@@ -20,9 +20,7 @@ from .action_version import (
     ComputeShape,
     CreateReleaseRequest,
     CreateVersionedActionRequest,
-    FargateSubstrateConfig,
     ReleaseExecutable,
-    Substrate,
 )
 
 CPU_UNITS_PER_VCPU = 1024
@@ -268,14 +266,13 @@ class ActionConfig(pydantic.BaseModel):
         """Translate the legacy fields as the platform translates an action created through ``POST /v1/actions``.
 
         CPU units become vCPUs, minutes become seconds, parameters are sorted by name, an unset
-        ``requires_downloaded_inputs`` means ``True``, and the container settings become a Fargate configuration.
+        ``requires_downloaded_inputs`` means ``True``, and the container settings become the release's ``container``.
         """
         if self.image_uri is None:
             raise ValueError("this action.json names no image_uri; an action needs an image to be created from it")
         compute = self.compute_requirements or ComputeRequirements()
         container = self.container_parameters or ContainerParameters()
         return CreateReleaseRequest(
-            substrate=Substrate.Fargate,
             executable=ReleaseExecutable(image_ref=self.image_uri),
             shape=ComputeShape(
                 vcpu=compute.vCPU / CPU_UNITS_PER_VCPU, memory_mib=compute.memory, storage_gib=compute.storage
@@ -283,7 +280,7 @@ class ActionConfig(pydantic.BaseModel):
             timeout_s_default=self.timeout * 60 if self.timeout is not None else None,
             grants=list(self.grants) if self.grants is not None else list(V1_GRANTS),
             parameters=sorted(self.parameters, key=lambda parameter: parameter.name),
-            substrate_config=FargateSubstrateConfig(
+            container=ContainerParameters(
                 entry_point=container.entry_point,
                 command=container.command,
                 workdir=container.workdir,
@@ -304,7 +301,8 @@ class ActionConfig(pydantic.BaseModel):
             )
         return CreateReleaseRequest.model_validate(
             {
-                **release.model_dump(exclude={"executable"}),
+                # A field the file leaves out stays out of the request, so Roboto picks its default.
+                **release.model_dump(exclude={"executable"}, exclude_unset=True),
                 "executable": ReleaseExecutable(
                     image_ref=executable.image_ref,
                     payload=(base_dir / executable.python).read_bytes() if executable.python is not None else None,

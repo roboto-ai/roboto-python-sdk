@@ -4,6 +4,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import collections.abc
 import json
 import logging
 import os
@@ -63,6 +64,71 @@ def _raise_for_missing_file(contents: str) -> typing.NoReturn:
     )
 
 
+class _RuntimeValues:
+    """Values keyed by parameter name, from a JSON file read on first use or from a mapping given up front.
+
+    ``InvocationContext`` keeps one for parameter values and one for secret values, so that how it reads a value does
+    not depend on where Roboto delivered it.
+    """
+
+    def __init__(
+        self,
+        load: collections.abc.Callable[[], collections.abc.Mapping[str, typing.Any]],
+        describe: collections.abc.Callable[[str], str] = str,
+    ):
+        self.__load = load
+        self.__values: typing.Optional[collections.abc.Mapping[str, typing.Any]] = None
+        self.__describe = describe
+
+    @classmethod
+    def from_file(cls, file: pathlib.Path, describe: collections.abc.Callable[[str], str] = str) -> "_RuntimeValues":
+        """Values in the JSON object ``file`` holds, read on first use."""
+        return cls(lambda: _load_runtime_data_from_file(file), describe)
+
+    @classmethod
+    def given(
+        cls, values: collections.abc.Mapping[str, typing.Any], describe: collections.abc.Callable[[str], str] = str
+    ) -> "_RuntimeValues":
+        """The values in ``values``, copied now."""
+        copied = dict(values)
+        return cls(lambda: copied, describe)
+
+    def get(self, name: str) -> typing.Any:
+        """Return the value for ``name``, or ``None`` when there is none.
+
+        Raises:
+            ActionRuntimeException: The file cannot be read or does not hold a JSON object.
+        """
+        if self.__values is None:
+            self.__values = self.__load()
+        return self.__values.get(name)
+
+    def where(self, name: str) -> str:
+        """Say where the value for ``name`` is read from, for an error message. Unless told otherwise, the name."""
+        return self.__describe(name)
+
+
+def _load_runtime_data_from_file(file_path: pathlib.Path) -> dict[str, typing.Any]:
+    """Read the JSON object in a parameters or secrets file.
+
+    Raises ``ActionRuntimeException`` when the file cannot be read or parsed, or its root is not an object.
+    """
+    try:
+        loaded_data = json.loads(file_path.read_text())
+    except Exception:
+        raise ActionRuntimeException(f"Failed to load {file_path}")
+    if not isinstance(loaded_data, dict):
+        raise ActionRuntimeException(
+            f"Expected {file_path} to contain JSON with an object at its root, found: {type(loaded_data)}"
+        )
+    return loaded_data
+
+
+def _values_with_prefix(environ: collections.abc.Mapping[str, str], prefix: str) -> dict[str, str]:
+    """Return the variables of ``environ`` whose names start with ``prefix``, keyed by the rest of the name."""
+    return {name[len(prefix) :]: value for name, value in environ.items() if name.startswith(prefix)}
+
+
 class InvocationContext:
     """Context of a running invocation, which an action's code uses to read its inputs, parameters, and secrets.
 
@@ -84,14 +150,21 @@ class InvocationContext:
             reads when neither ``ROBOTO_ACTION_INPUTS`` nor ``ROBOTO_ACTION_INPUTS_URL`` is set. ``None`` makes
             ``get_input`` raise in that case.
         parameters_file: Path to a JSON file of the invocation's parameter values. ``None`` treats every parameter
-            as unset.
+            as unset, unless ``parameter_values`` gives them.
         secrets_file: Path to a JSON file of the values of the parameters that name secrets. ``None`` makes
-            ``get_secret_parameter`` raise.
+            ``get_secret_parameter`` raise, unless ``secret_values`` gives them.
         roboto_client: Client to make requests to Roboto with. Defaults to one configured from the environment, by
             :py:meth:`~roboto.http.RobotoClient.from_env`.
         dry_run: Whether the invocation is a dry run, in which the action should skip side effects.
         log_level: Name of the log level requested for the invocation: ``ERROR``, ``WARNING``, ``INFO`` or
             ``DEBUG``. ``None`` requests ``INFO``.
+        parameter_values: The invocation's parameter values, by parameter name, instead of ``parameters_file``.
+        secret_values: The values of the secrets the parameters name, by parameter name, instead of
+            ``secrets_file``.
+
+    Raises:
+        ValueError: Both ``parameters_file`` and ``parameter_values``, or both ``secrets_file`` and
+            ``secret_values``, are given.
     """
 
     __dataset_id: str
@@ -107,22 +180,22 @@ class InvocationContext:
     __org: typing.Optional[orgs.Org] = None
     __output_dir: pathlib.Path
     __input_data_manifest_file: typing.Optional[pathlib.Path]
-    __parameters_file: typing.Optional[pathlib.Path]
-    __secrets_file: typing.Optional[pathlib.Path]
-
-    # Parsed contents of the parameters and secrets files, read on first use.
-    __parameters_cache: typing.Optional[dict[str, typing.Any]] = None
-    __secrets_cache: typing.Optional[dict[str, str]] = None
+    __parameters: typing.Optional[_RuntimeValues]
+    __secrets: typing.Optional[_RuntimeValues]
 
     @classmethod
     def from_env(cls) -> "InvocationContext":
         """Build an InvocationContext from the environment variables Roboto sets for an action's code.
 
         It requires ``ROBOTO_DATASET_ID``, ``ROBOTO_INVOCATION_ID``, ``ROBOTO_ORG_ID``, ``ROBOTO_INPUT_DIR`` and
-        ``ROBOTO_OUTPUT_DIR``, and also reads ``ROBOTO_ACTION_INPUTS_MANIFEST``, ``ROBOTO_ACTION_PARAMETERS_FILE``,
-        ``ROBOTO_ACTION_RUNTIME_CONFIG_DIR`` (whose ``secrets.json`` is the secrets file), ``ROBOTO_DRY_RUN`` and
+        ``ROBOTO_OUTPUT_DIR``, and also reads ``ROBOTO_ACTION_INPUTS_MANIFEST``, ``ROBOTO_DRY_RUN`` and
         ``ROBOTO_LOG_LEVEL``. Roboto sets all the required ones when it runs the action. The client comes from
         :py:meth:`~roboto.http.RobotoClient.from_env`.
+
+        Parameters come from where Roboto delivered them. When ``ROBOTO_ACTION_PARAMETERS_IN_ENV`` is ``1``, as on
+        the light runner, each parameter's value is read from ``ROBOTO_PARAM_<name>`` and each secret's value from
+        ``ROBOTO_SECRET_<name>``. Otherwise they are read from the file ``ROBOTO_ACTION_PARAMETERS_FILE`` names and
+        from ``secrets.json`` in ``ROBOTO_ACTION_RUNTIME_CONFIG_DIR``.
 
         Raises:
             ActionRuntimeException: A required environment variable is unset, or the input or output directory does
@@ -160,11 +233,17 @@ class InvocationContext:
         if not output_dir.is_dir():
             raise ActionRuntimeException(f"Output directory '{output_dir}' does not exist.")
 
-        parameters_file = pathlib.Path(env.action_parameters_file) if env.action_parameters_file else None
-
-        secrets_file = None
-        if env.action_runtime_config_dir:
-            secrets_file = pathlib.Path(env.action_runtime_config_dir) / "secrets.json"
+        parameters_file: typing.Optional[pathlib.Path] = None
+        secrets_file: typing.Optional[pathlib.Path] = None
+        parameter_values: typing.Optional[dict[str, str]] = None
+        secret_values: typing.Optional[dict[str, str]] = None
+        if env.action_parameters_in_env:
+            parameter_values = _values_with_prefix(os.environ, RobotoEnvKey.for_parameter(""))
+            secret_values = _values_with_prefix(os.environ, RobotoEnvKey.for_secret_parameter(""))
+        else:
+            parameters_file = pathlib.Path(env.action_parameters_file) if env.action_parameters_file else None
+            if env.action_runtime_config_dir:
+                secrets_file = pathlib.Path(env.action_runtime_config_dir) / "secrets.json"
 
         return cls(
             dataset_id=env.dataset_id,
@@ -178,6 +257,8 @@ class InvocationContext:
             roboto_client=RobotoClient.from_env(),
             dry_run=bool(env.dry_run),
             log_level=env.log_level,
+            parameter_values=parameter_values,
+            secret_values=secret_values,
         )
 
     def __init__(
@@ -193,7 +274,13 @@ class InvocationContext:
         roboto_client: typing.Optional[RobotoClient] = None,
         dry_run: bool = False,
         log_level: typing.Optional[str] = None,
+        parameter_values: typing.Optional[collections.abc.Mapping[str, typing.Any]] = None,
+        secret_values: typing.Optional[collections.abc.Mapping[str, str]] = None,
     ):
+        if parameters_file is not None and parameter_values is not None:
+            raise ValueError("Pass parameters_file or parameter_values, not both.")
+        if secrets_file is not None and secret_values is not None:
+            raise ValueError("Pass secrets_file or secret_values, not both.")
         self.__dataset = None
         self.__dataset_id = dataset_id
         self.__dry_run = dry_run
@@ -207,10 +294,18 @@ class InvocationContext:
         self.__output_dir = output_dir
         self.__roboto_client = RobotoClient.defaulted(roboto_client)
         self.__input_data_manifest_file = input_data_manifest_file
-        self.__parameters_file = parameters_file
-        self.__secrets_file = secrets_file
-        self.__parameters_cache = None
-        self.__secrets_cache = None
+        self.__parameters = None
+        if parameter_values is not None:
+            self.__parameters = _RuntimeValues.given(parameter_values)
+        elif parameters_file is not None:
+            self.__parameters = _RuntimeValues.from_file(parameters_file)
+        self.__secrets = None
+        if secret_values is not None:
+            self.__secrets = _RuntimeValues.given(
+                secret_values, lambda name: f"environment variable '{RobotoEnvKey.for_secret_parameter(name)}'"
+            )
+        elif secrets_file is not None:
+            self.__secrets = _RuntimeValues.from_file(secrets_file, lambda name: f"secrets file '{secrets_file}'")
 
     @property
     def dataset_id(self) -> str:
@@ -392,8 +487,8 @@ class InvocationContext:
         """Return the value of an action parameter, or ``default_value`` when the invocation did not set it.
 
         A value that is not a string is converted with ``str()``. A value that names a secret returns the secret's
-        value from the secrets file instead, as ``get_secret_parameter`` does. A context with no parameters file
-        returns ``default_value`` for every parameter.
+        value instead, as ``get_secret_parameter`` does. A context given no parameters returns ``default_value`` for
+        every parameter.
 
         Args:
             name: Name of the parameter.
@@ -410,7 +505,7 @@ class InvocationContext:
             >>> context = roboto.InvocationContext.from_env()
             >>> model_version = context.get_optional_parameter("model_version", "latest")
         """
-        if self.__parameters_file is None:
+        if self.__parameters is None:
             return default_value
 
         parameter_value = self.__parameters.get(name)
@@ -447,63 +542,28 @@ class InvocationContext:
         return value
 
     def get_secret_parameter(self, name: str) -> str:
-        """Return the value of the secret an action parameter names, read from the secrets file.
+        """Return the value of the secret an action parameter names.
+
+        On the light runner, and wherever ``ROBOTO_ACTION_PARAMETERS_IN_ENV`` is ``1``, the value is read from
+        ``ROBOTO_SECRET_<name>``; elsewhere, from the secrets file.
 
         Args:
             name: Name of the parameter.
 
         Raises:
-            ActionRuntimeException: The secrets file holds no value, or an empty one, for the parameter; the context
-                has no secrets file; or the file cannot be read or does not hold a JSON object.
+            ActionRuntimeException: There is no value, or an empty one, for the parameter; the context has no
+                secrets; or the secrets file cannot be read or does not hold a JSON object.
         """
+        if self.__secrets is None:
+            _raise_for_missing_file("secrets")
+
         value = self.__secrets.get(name)
 
         if not value:
             raise ActionRuntimeException(
-                f"Couldn't find value for secret parameter '{name}' in secrets file '{self.__secrets_file}'."
+                f"Couldn't find value for secret parameter '{name}' in {self.__secrets.where(name)}."
             )
         return value
-
-    @property
-    def __parameters(self) -> dict[str, typing.Any]:
-        """Parameter values in the parameters file, read on first access and cached."""
-        if self.__parameters_cache is None:
-            if self.__parameters_file is None:
-                _raise_for_missing_file("parameters")
-
-            self.__parameters_cache = self.__load_runtime_data_from_file(self.__parameters_file)
-        return self.__parameters_cache
-
-    @property
-    def __secrets(self) -> dict[str, str]:
-        """Secret values in the secrets file, read on first access and cached."""
-        if self.__secrets_cache is None:
-            if self.__secrets_file is None:
-                _raise_for_missing_file("secrets")
-
-            self.__secrets_cache = self.__load_runtime_data_from_file(self.__secrets_file)
-        return self.__secrets_cache
-
-    def __load_runtime_data_from_file(self, file_path: pathlib.Path) -> dict[str, typing.Any]:
-        """Read the JSON object in a parameters or secrets file.
-
-        Raises ``ActionRuntimeException`` when the file cannot be read or parsed, or its root is not an object.
-        """
-        result: dict[str, typing.Any] = {}
-
-        try:
-            loaded_data = json.loads(file_path.read_text())
-        except Exception:
-            raise ActionRuntimeException(f"Failed to load {file_path}")
-        else:
-            if isinstance(loaded_data, dict):
-                result = loaded_data
-            else:
-                raise ActionRuntimeException(
-                    f"Expected {file_path} to contain JSON with an object at its root, found: {type(loaded_data)}"
-                )
-
-        return result
 
 
 class ActionRuntime(InvocationContext):

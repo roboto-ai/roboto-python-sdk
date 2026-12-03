@@ -261,14 +261,15 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
     """
     resource_requirements_group = parser.add_argument_group(
         "Resource requirements",
-        "Specify required compute resources.",
+        "Specify required compute resources. A new action that runs only a Python file gets the light runner's fixed "
+        "1 vCPU and 2 GiB unless these flags ask for more, which runs it on the container runner.",
     )
     resource_requirements_group.add_argument(
         "--vcpu",
         required=False,
         type=int,
         choices=[256, 512, 1024, 2048, 4096, 8192, 16384],
-        help="CPU units to dedicate to action invocation. Defaults to 512 (0.5vCPU).",
+        help="CPU units to dedicate to action invocation. Defaults to 512 (0.5vCPU) for an action that runs an image.",
     )
 
     resource_requirements_group.add_argument(
@@ -276,7 +277,8 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         type=int,
         help=(
-            "Memory (in MiB) to dedicate to action invocation. Defaults to 1024 (1 GiB). "
+            "Memory (in MiB) to dedicate to action invocation. Defaults to 1024 (1 GiB). More than 2048 (2 GiB) runs "
+            "an action on the container runner. "
             "Supported values range from 512 (0.5 GiB) to 122880 (120 GiB). "
             "Supported values are tied to selected vCPU resources. See documentation for more information."
         ),
@@ -287,8 +289,8 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         type=int,
         help=(
-            "Ephemeral storage (in GiB) to dedicate to action invocation. Defaults to 21 GiB. "
-            "Supported values range from 21 to 200, inclusive."
+            "Ephemeral storage (in GiB) to dedicate to action invocation, on the container runner only. Defaults to "
+            "21 GiB for an action that runs an image. Supported values range from 21 to 200, inclusive."
         ),
     )
 
@@ -374,7 +376,8 @@ def add_container_parameters_args(parser: argparse.ArgumentParser) -> None:
     """
     group = parser.add_argument_group(
         "Container parameters",
-        "Specify parameters to pass to the action's Docker container at runtime.",
+        "Specify parameters to pass to the action's Docker container at runtime. Creating or updating an action "
+        "with them needs --image, and runs it on the container runner.",
     )
 
     group.add_argument(
@@ -448,26 +451,20 @@ def add_container_parameters_args(parser: argparse.ArgumentParser) -> None:
 def add_release_args(parser: argparse.ArgumentParser) -> None:
     """Add the flags that describe an action release beyond its image, compute and container settings to ``parser``.
 
-    The flags are ``--payload``, ``--substrate``, ``--grant``, ``--egress``, ``--requires-downloaded-inputs`` and
+    The flags are ``--payload``, ``--grant``, ``--egress``, ``--requires-downloaded-inputs`` and
     ``--release-version``. ``roboto actions create`` and ``roboto actions update`` take them.
     """
-    group = parser.add_argument_group("Release", "What the published release runs on and may do.")
+    group = parser.add_argument_group(
+        "Release",
+        "What the published release runs and may do. Roboto runs a release that ships only a Python file on the light "
+        "runner when it fits there, and every other release on the container runner.",
+    )
     group.add_argument(
         "--payload",
         required=False,
         type=pathlib.Path,
         metavar="PYTHON_FILE",
-        help="Python file the release runs, at most 1 MiB. Needs a substrate that runs Python payloads.",
-    )
-    group.add_argument(
-        "--substrate",
-        required=False,
-        choices=[substrate.value for substrate in actions.Substrate],
-        help=(
-            "Compute the release runs on. ``fargate`` runs a container image or a Python payload; ``microvm`` runs a "
-            "Python payload. Container parameters apply only to ``fargate``. A new action defaults to ``fargate``; "
-            "an update keeps the latest release's substrate."
-        ),
+        help="Python file the release runs, at most 1 MiB.",
     )
     group.add_argument(
         "--grant",
@@ -488,7 +485,7 @@ def add_release_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         choices=[posture.value for posture in actions.EgressPosture],
         help=(
-            "Whether runs may reach the public internet. A new action defaults to the substrate's own default; an "
+            "Whether runs may reach the public internet. A new action defaults to its runner's own default; an "
             "update keeps the latest release's."
         ),
     )
@@ -498,7 +495,8 @@ def add_release_args(parser: argparse.ArgumentParser) -> None:
         choices=["true", "false"],
         type=str.lower,
         help=(
-            "Whether a run's input files are downloaded before it starts. A new action defaults to ``true``; an "
+            "Whether a run's input files are downloaded before it starts. ``true`` runs the release on the container "
+            "runner. A new action defaults to ``true`` on the container runner and ``false`` on the light runner; an "
             "update keeps the latest release's."
         ),
     )

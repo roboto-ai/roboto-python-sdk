@@ -121,12 +121,10 @@ class Action:
             ...     ComputeShape,
             ...     CreateReleaseRequest,
             ...     ReleaseExecutable,
-            ...     Substrate,
             ... )
             >>> action = Action.create(
             ...     name="hello_world",
             ...     release=CreateReleaseRequest(
-            ...         substrate=Substrate.Fargate,
             ...         executable=ReleaseExecutable(image_ref="ubuntu:latest"),
             ...         shape=ComputeShape(vcpu=0.5, memory_mib=1024),
             ...         timeout_s_default=600,
@@ -136,17 +134,16 @@ class Action:
 
             Create an action whose runs write data, with parameters and container settings:
 
-            >>> from roboto.domain.actions import ActionParameter, FargateSubstrateConfig
+            >>> from roboto.domain.actions import ActionParameter, ContainerParameters
             >>> action = Action.create(
             ...     name="data_processor",
             ...     release=CreateReleaseRequest(
-            ...         substrate=Substrate.Fargate,
             ...         executable=ReleaseExecutable(image_ref="my-registry.com/processor:v1.0"),
             ...         shape=ComputeShape(vcpu=4, memory_mib=8192),
             ...         timeout_s_default=3600,
             ...         grants=["*:*"],
             ...         parameters=[ActionParameter(name="threshold", required=True)],
-            ...         substrate_config=FargateSubstrateConfig(env_vars={"MODE": "fast"}),
+            ...         container=ContainerParameters(env_vars={"MODE": "fast"}),
             ...     ),
             ...     tags=["data-processing", "sensors"],
             ... )
@@ -157,7 +154,6 @@ class Action:
             >>> action = Action.create(
             ...     name="summarize",
             ...     release=CreateReleaseRequest(
-            ...         substrate=Substrate.Microvm,
             ...         executable=ReleaseExecutable(payload=pathlib.Path("summarize.py").read_bytes()),
             ...         shape=ComputeShape(memory_mib=2048),
             ...         timeout_s_default=300,
@@ -178,11 +174,9 @@ class Action:
         )
 
         roboto_client = RobotoClient.defaulted(roboto_client)
-        # Dumped in full: a model passed as data is sent with only the fields the caller set, which would drop the
-        # substrate_config and output discriminators (they are defaults), and Roboto needs them to parse the body.
         roboto_client.post(
             f"v1/actions/{name}",
-            data=request.model_dump(mode="json"),
+            data=request.model_dump(mode="json", exclude_unset=True),
             caller_org_id=caller_org_id,
             headers=_action_config_headers(action_config_version),
         )
@@ -485,11 +479,10 @@ class Action:
             RobotoUnauthorizedException: The caller's credential holds fewer grants than the release states.
 
         Examples:
-            >>> from roboto.domain.actions import ComputeShape, CreateReleaseRequest, ReleaseExecutable, Substrate
+            >>> from roboto.domain.actions import ComputeShape, CreateReleaseRequest, ReleaseExecutable
             >>> action = Action.from_name("data_processor")
             >>> version = action.create_release(
             ...     CreateReleaseRequest(
-            ...         substrate=Substrate.Fargate,
             ...         executable=ReleaseExecutable(image_ref="my-registry.com/processor:v1.1"),
             ...         shape=ComputeShape(vcpu=4, memory_mib=8192),
             ...         timeout_s_default=3600,
@@ -499,7 +492,7 @@ class Action:
         """
         response = self.__roboto_client.post(
             f"v1/actions/{self.name}/versions",
-            data=release.model_dump(mode="json"),
+            data=release.model_dump(mode="json", exclude_unset=True),
             owner_org_id=self.org_id,
             headers=_action_config_headers(action_config_version),
         )
@@ -793,11 +786,10 @@ class Action:
         Examples:
             Run a new image and point the ``stable`` label at it:
 
-            >>> from roboto.domain.actions import ComputeShape, CreateReleaseRequest, ReleaseExecutable, Substrate
+            >>> from roboto.domain.actions import ComputeShape, CreateReleaseRequest, ReleaseExecutable
             >>> action = Action.from_name("my_action")
             >>> action.update(
             ...     release=CreateReleaseRequest(
-            ...         substrate=Substrate.Fargate,
             ...         executable=ReleaseExecutable(image_ref="my-registry.com/my_action:v2"),
             ...         shape=ComputeShape(vcpu=1, memory_mib=2048),
             ...         timeout_s_default=2700,

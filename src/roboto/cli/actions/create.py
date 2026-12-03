@@ -32,8 +32,8 @@ from ..validation import (
 )
 from .release_flags import overlay_release_flags
 
-LEGACY_FARGATE_COMPUTE = actions.ComputeRequirements()
-"""The compute a new Fargate action gets for any dimension the command line leaves unset: 0.5 vCPU,
+LEGACY_CONTAINER_COMPUTE = actions.ComputeRequirements()
+"""The compute a new action that runs an image gets for any dimension the command line leaves unset: 0.5 vCPU,
 1024 MiB and 21 GiB, as actions created by this command always have."""
 
 ACTION_JSON_DOCS_URL = "https://docs.roboto.ai/reference/action-json.html"
@@ -45,8 +45,8 @@ def base_release(
     """Return the release a ``create`` invocation starts from, before its flags are laid over it.
 
     That is the config file's release, translated from the legacy schema for a v1 file, or for a command
-    line without a file, a new action's defaults: Fargate unless ``--substrate`` says otherwise, the legacy
-    compute on Fargate and 1024 MiB elsewhere, and the API's default grants. Exits with an error when the
+    line without a file, a new action's defaults: the legacy compute for an action that runs an image, 1024 MiB
+    for one that runs only a Python file, and the API's default grants. Exits with an error when the
     release would run nothing, or when the Python file the config file names cannot be read.
 
     Args:
@@ -55,14 +55,13 @@ def base_release(
         config_dir: The directory the config file's relative paths resolve against.
     """
     if config is None:
-        substrate = actions.Substrate(args.substrate) if args.substrate is not None else actions.Substrate.Fargate
-        compute = LEGACY_FARGATE_COMPUTE
+        compute = LEGACY_CONTAINER_COMPUTE
         shape = (
             {"vcpu": compute.vCPU / CPU_UNITS_PER_VCPU, "memory_mib": compute.memory, "storage_gib": compute.storage}
-            if substrate is actions.Substrate.Fargate
+            if args.image is not None
             else {"memory_mib": compute.memory}
         )
-        return {"substrate": substrate, "shape": shape, "executable": None}
+        return {"shape": shape, "executable": None}
 
     if config.effective_schema_version == 1:
         if args.payload is not None:
@@ -91,7 +90,8 @@ def base_release(
             release = config.to_create_request(config_dir).release
         except OSError as error:
             print_error_and_exit(f"Could not read the Python file the action.json names: {error}")
-    return release.model_dump()
+    # A field the file and flags leave out stays out of the request, so Roboto picks its default.
+    return release.model_dump(exclude_unset=True)
 
 
 def _discovery_changes(action_config: actions.ActionConfig, existing_action: actions.Action) -> dict[str, typing.Any]:

@@ -293,6 +293,17 @@ class SubmitStructuredQueryRequest(pydantic.BaseModel):
     )
     """Whether each result includes its key-value metadata (``QueryContentMode``)."""
 
+    include: list[str] = pydantic.Field(
+        default_factory=list,
+        description=(
+            "Experimental: this field may change or be removed without notice. Fields to add to each result, named "
+            "as the field each adds. ``preview`` (a result's video preview) is supported for the sessions, events, "
+            "and collections targets; naming a field the target does not support is refused. Where the caller may "
+            "not have a field (previews are enabled per org), each result carries it as null."
+        ),
+    )
+    """Experimental. Fields to add to each result, such as ``preview``; each target allows its own."""
+
     query: QuerySpecification = pydantic.Field(description="The conditions, sorting behavior, and limit of this query.")
     """Condition, sort order, and maximum number of results of the query.
 

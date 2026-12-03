@@ -49,7 +49,7 @@ class EgressPosture(StrEnum):
 class OutputChannel(StrEnum):
     """Where an invocation collects its action's outputs.
 
-    Every compute environment can collect into the invocation's artifacts; only some can upload into a dataset.
+    Both runners collect into the invocation's artifacts; only the container runner uploads into a dataset.
     """
 
     Dataset = "dataset"
@@ -97,10 +97,9 @@ class LaunchRequirements(pydantic.BaseModel):
 
     Roboto checks every invocation against ``inputs``: one that supplies an input of a kind the version does not
     accept, or supplies none when one is required, raises ``RobotoInvalidRequestException``. Roboto checks the other
-    requirements only for a version whose code is sent with each invocation or that runs on a compute environment
-    other than the default. For such a version, an invocation that contradicts a declared requirement, or that runs
-    on a compute environment that cannot meet one, raises ``RobotoInvalidRequestException``. Other versions run
-    without those checks.
+    requirements only for a version that ships Python code or runs on the light runner. For such a version, an
+    invocation that contradicts a declared requirement, or whose runner cannot meet one, raises
+    ``RobotoInvalidRequestException``. Other versions run without those checks.
 
     Every field except ``requires_gpu`` defaults to ``None``, which declares nothing; it never means "off". A
     declaration that sets only some fields declares only those.

@@ -18,6 +18,7 @@ from .action_record import (
     ContainerParameters,
     ExecutorContainer,
 )
+from .action_version import Runner
 
 _UNSPECIFIED_DATA_SOURCE: str = "__UNSPECIFIED_DATA_SOURCE__"
 
@@ -181,10 +182,12 @@ class FileSelector(DataSelector):
     """
 
     paths: typing.Optional[list[str]] = None
-    """Gitignore-style patterns for the files to select.
+    """Gitignore-style patterns for the files to select, such as ``**/*.bag``.
 
-    The patterns are relative to ``dataset_id`` or, when it is unset, to the invocation's data source. A RoboQL
-    ``query`` can express them instead, as ``path LIKE "<pattern>"``.
+    The patterns are relative to ``dataset_id`` or, when it is unset, to the invocation's data source, and match by the
+    same rules as a trigger's ``required_inputs``: a pattern with no ``/``, or with only a trailing one, matches at any
+    depth, and any other pattern matches from the dataset root. To select one file by its exact path, pass that path
+    through :py:func:`roboto.paths.path_to_pattern`.
     """
 
     @pydantic.model_validator(mode="after")
@@ -628,6 +631,13 @@ class InvocationRecord(pydantic.BaseModel):
     timeout: int
     """Maximum time, in minutes, the invocation may run."""
 
+    runner: typing.Optional[Runner] = None
+    """The runner the invocation ran on: the light runner (``Runner.Light``) or the container runner
+    (``Runner.Container``).
+
+    ``None`` on records from Roboto deployments that predate the field.
+    """
+
     def __str__(self) -> str:
         return json.dumps(
             {
@@ -653,6 +663,7 @@ class InvocationRecord(pydantic.BaseModel):
                 "status": [status_record.to_presentable_dict() for status_record in self.status],
                 "duration": str(self.duration),
                 "timeout": self.timeout,
+                "runner": self.runner,
             },
             indent=2,
         )

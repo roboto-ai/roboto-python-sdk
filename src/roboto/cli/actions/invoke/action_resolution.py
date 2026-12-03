@@ -57,9 +57,16 @@ class ActionSource:
 
     @property
     def requires_downloaded_inputs(self) -> bool:
-        """Whether the action's input files are downloaded before it runs. ``True`` when the action leaves it unset."""
+        """Whether the action's input files are downloaded before it runs.
+
+        Left unset, ``True``, except for a release that ships only Python code and configures no container, which
+        Roboto runs on the light runner without downloading them: it has no disk to download them onto.
+        """
         if self.action_config and self.action_config.release is not None:
-            return self.action_config.release.requires_downloaded_inputs
+            release = self.action_config.release
+            if release.requires_downloaded_inputs is not None:
+                return release.requires_downloaded_inputs
+            return release.executable.image_ref is not None or release.container is not None
         if self.action_config and self.action_config.requires_downloaded_inputs is not None:
             return self.action_config.requires_downloaded_inputs
         elif self.action_record and self.action_record.requires_downloaded_inputs is not None:
@@ -70,12 +77,7 @@ class ActionSource:
     def container_params(self) -> typing.Optional[actions.ContainerParameters]:
         """How to run the action's container image, or ``None`` when the action sets none."""
         if self.action_config and self.action_config.release is not None:
-            config = self.action_config.release.substrate_config
-            if not isinstance(config, actions.FargateSubstrateConfig):
-                return None
-            return actions.ContainerParameters(
-                entry_point=config.entry_point, command=config.command, env_vars=config.env_vars, workdir=config.workdir
-            )
+            return self.action_config.release.container
         if self.action_config:
             return self.action_config.container_parameters
         elif self.action_record:

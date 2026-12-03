@@ -1340,7 +1340,8 @@
           }
         ],
         "duration": "PT11M48S",
-        "timeout": 3600
+        "timeout": 3600,
+        "runner": null
       }
     },
     "paths": [
@@ -1410,7 +1411,8 @@
       "invocation.provenance.source.source_id",
       "invocation.status",
       "invocation.duration",
-      "invocation.timeout"
+      "invocation.timeout",
+      "invocation.runner"
     ]
   },
   "invocation.failed": {
@@ -1534,7 +1536,8 @@
           }
         ],
         "duration": "PT11M48S",
-        "timeout": 3600
+        "timeout": 3600,
+        "runner": null
       }
     },
     "paths": [
@@ -1604,7 +1607,8 @@
       "invocation.provenance.source.source_id",
       "invocation.status",
       "invocation.duration",
-      "invocation.timeout"
+      "invocation.timeout",
+      "invocation.runner"
     ]
   },
   "session.ingested": {
