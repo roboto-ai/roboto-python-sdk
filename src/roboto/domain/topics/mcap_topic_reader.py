@@ -28,6 +28,20 @@ if typing.TYPE_CHECKING:
 logger = default_logger()
 
 
+def _merge_into(target: dict[str, typing.Any], source: dict[str, typing.Any]) -> None:
+    """Copy ``source``'s fields into ``target``, merging the dictionaries that both hold under the same key.
+
+    A topic's files can each store part of one struct, such as ``wrist.side`` in one file and ``wrist.cam`` in another.
+    Any other value under a key that both hold, lists included, is replaced by ``source``'s.
+    """
+    for key, value in source.items():
+        existing = target.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            _merge_into(existing, value)
+        else:
+            target[key] = value
+
+
 class SignedUrlResolver(typing.Protocol):
     """Callable that turns a file's ID into a signed URL its contents can be downloaded from."""
 
@@ -113,7 +127,9 @@ class McapTopicReader(TopicReader):
         """Yield ``(log_time, record)`` pairs from the mappings' MCAP files in log-time order.
 
         Each record merges, from every file whose next message has that log time, that message's fields at the
-        requested message paths.
+        requested message paths. Nested dictionaries are merged key by key, so a record keeps every field of a struct
+        whose fields are stored in different files. When several files hold any other value at the same path, lists
+        included, the record takes it from the last of them in ``message_paths_to_representations``.
 
         Args:
             message_paths_to_representations: Message paths to read. Each
@@ -174,14 +190,14 @@ class McapTopicReader(TopicReader):
                     )
 
             while any(reader.has_next for reader in mcap_readers):
-                full_record = {}
+                full_record: dict[str, typing.Any] = {}
                 log_time = min(reader.next_envelope_timestamp.log_time for reader in mcap_readers)
                 for reader in mcap_readers:
                     if reader.next_message_is_time_aligned(log_time):
                         decoded_message = reader.next()
                         if decoded_message is None:
                             continue
-                        full_record.update(decoded_message.to_dict())
+                        _merge_into(full_record, decoded_message.to_dict())
 
                 yield log_time, full_record
 

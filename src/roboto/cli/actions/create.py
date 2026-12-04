@@ -30,6 +30,7 @@ from ..terminal import print_error_and_exit
 from ..validation import (
     pydantic_validation_handler,
 )
+from .action_config_file import read_action_config
 from .release_flags import overlay_release_flags
 
 LEGACY_CONTAINER_COMPUTE = actions.ComputeRequirements()
@@ -65,7 +66,9 @@ def base_release(
 
     if config.effective_schema_version == 1:
         if args.payload is not None:
-            print_error_and_exit("--payload needs a schema_version 2 action.json; a legacy one runs an image.")
+            print_error_and_exit(
+                "--payload needs an action.json with schema_version 2 or 3; a legacy one runs an image."
+            )
         if args.image is not None:
             config = config.model_copy(update={"image_uri": args.image})
         if config.image_uri is None:
@@ -112,12 +115,11 @@ def _discovery_changes(action_config: actions.ActionConfig, existing_action: act
 def create(args: argparse.Namespace, context: CLIContext, parser: argparse.ArgumentParser) -> None:
     config: typing.Optional[actions.ActionConfig] = None
     if args.action_config_file:
-        with pydantic_validation_handler("Action config file"):
-            config = actions.ActionConfig.from_file(args.action_config_file)
+        config = read_action_config(args.action_config_file, "Action config file")
 
     if config is not None and config.effective_schema_version == 1:
         print(
-            f"[warning] This action.json uses the legacy (v1) schema; see {ACTION_JSON_DOCS_URL} for schema_version 2. "
+            f"[warning] This action.json uses the legacy (v1) schema; see {ACTION_JSON_DOCS_URL} for schema_version 3. "
             "A command to migrate it is coming.",
             file=sys.stderr,
         )

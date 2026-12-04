@@ -7,6 +7,7 @@
 import argparse
 from typing import Any, Callable, Optional
 
+from ...action_runtime import ActionRuntimeException
 from ...exceptions import (
     RobotoDomainException,
     RobotoNoOrgProvidedException,
@@ -96,6 +97,10 @@ class RobotoCommand(object):
                 )
             except RobotoDomainException as exc:
                 print_error_and_exit(f"{exc.__class__.__name__}: {exc}")
+            except ActionRuntimeException as exc:
+                # Raised by `roboto actions invoke-local` for what the local action or machine lacks: its message
+                # says what to fix, so print it like a domain error rather than as a traceback.
+                print_error_and_exit(str(exc))
 
         parser.set_defaults(func=context_aware_logic, requires_config=self._requires_config)
         if self._inner_setup_parser is not None:

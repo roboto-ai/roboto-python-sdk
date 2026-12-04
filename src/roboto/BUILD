@@ -1,6 +1,16 @@
 python_sources(
   name="roboto-src",
   sources=["*.py", "**/*.py"],
+  overrides={
+    "cli/actions/invoke/python_environment.py": {"dependencies": [":python_environment_build_inputs"]},
+  },
+)
+
+# What `roboto actions invoke-local` builds Roboto's Python environment image from. The lock is a copy of
+# packages/sandbox_runner/requirements-image.lock; a test there fails when the two differ.
+resources(
+    name="python_environment_build_inputs",
+    sources=["cli/actions/invoke/python_environment.Dockerfile", "cli/actions/invoke/requirements-image.lock"],
 )
 
 resource(

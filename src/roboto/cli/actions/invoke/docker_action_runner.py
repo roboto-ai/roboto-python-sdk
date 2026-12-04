@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import typing
 
 from ....action_runtime import (
@@ -17,6 +18,48 @@ from ....config import RobotoConfig
 from ....env import RobotoEnvKey
 from .action_resolution import ActionSource
 from .workspace import Workspace
+
+
+def action_environment(
+    workspace: Workspace,
+    org_id: str,
+    dataset_id: str,
+    provided_params: dict[str, typing.Any],
+    roboto_config: RobotoConfig,
+    dry_run: bool,
+    log_level: typing.Optional[str],
+) -> dict[str, str]:
+    """Build the environment variables a locally run action reads, with values for this run.
+
+    These are the ``ROBOTO_*`` variables that name the workspace's directories and files, the organization and
+    dataset, and the endpoint and API key to make requests to Roboto with, plus one ``ROBOTO_PARAM_<name>`` for each
+    parameter value given. ``HOME`` is the workspace root. ``ROBOTO_LOG_LEVEL`` is set only when ``log_level`` is.
+    """
+    # No invocation exists in Roboto for a local run, so ROBOTO_INVOCATION_ID is a fixed placeholder.
+    env_vars = {
+        RobotoEnvKey.DatasetId.value: dataset_id,
+        RobotoEnvKey.InputDir.value: str(workspace.input_dir),
+        RobotoEnvKey.OutputDir.value: str(workspace.output_dir),
+        RobotoEnvKey.InvocationId.value: "inv_LOCAL_DOCKER_INVOCATION",
+        RobotoEnvKey.OrgId.value: org_id,
+        RobotoEnvKey.RobotoServiceEndpoint.value: roboto_config.endpoint,
+        RobotoEnvKey.ApiKey.value: roboto_config.api_key,
+        RobotoEnvKey.ActionRuntimeConfigDir.value: str(workspace.config_dir),
+        RobotoEnvKey.ActionInputsManifest.value: str(workspace.input_data_manifest_file),
+        RobotoEnvKey.ActionParametersFile.value: str(workspace.parameters_file),
+        RobotoEnvKey.DatasetMetadataChangesetFile.value: str(workspace.dataset_metadata_changeset_file),
+        RobotoEnvKey.DryRun.value: str(dry_run).lower(),
+        RobotoEnvKey.RobotoEnv.value: f"LOCAL ({socket.getfqdn()})",
+        "HOME": str(workspace.root),
+    }
+
+    if log_level is not None:
+        env_vars[RobotoEnvKey.LogLevel.value] = log_level
+
+    for param_name, param_value in provided_params.items():
+        env_vars[RobotoEnvKey.for_parameter(param_name)] = str(param_value)
+
+    return env_vars
 
 
 class DockerActionRunner:
@@ -87,13 +130,22 @@ class DockerActionRunner:
         resolve inside the container.
         """
         image_name = self.__resolve_image()
-        env_vars = self.__build_environment()
+        env_vars = action_environment(
+            workspace=self.workspace,
+            org_id=self.org_id,
+            dataset_id=self.dataset_id,
+            provided_params=self.provided_params,
+            roboto_config=self.roboto_config,
+            dry_run=self.dry_run,
+            log_level=self.log_level,
+        )
 
-        cmd = [
-            "docker",
-            "run",
-            "--rm",
-            "-it",
+        cmd = ["docker", "run", "--rm", "-i"]
+        # A terminal only when there is one: `docker run -t` refuses to start with stdin or stdout redirected, as in
+        # CI or a script.
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            cmd.append("-t")
+        cmd += [
             "-u",
             f"{os.getuid()}:{os.getgid()}",
             "-v",
@@ -125,41 +177,6 @@ class DockerActionRunner:
             cmd.extend(container_parameters.command)
 
         return cmd
-
-    def __build_environment(self) -> dict[str, str]:
-        """Build the environment variables the action reads, with values for this run.
-
-        These are the ``ROBOTO_*`` variables that name the workspace's directories and files, the organization and
-        dataset, and the endpoint and API key to make requests to Roboto with, plus one ``ROBOTO_PARAM_<name>`` for
-        each parameter value given. ``HOME`` is the workspace root.
-        """
-        # No invocation exists in Roboto for a local run, so ROBOTO_INVOCATION_ID is a fixed placeholder.
-        env_vars = {
-            RobotoEnvKey.DatasetId.value: self.dataset_id,
-            RobotoEnvKey.InputDir.value: str(self.workspace.input_dir),
-            RobotoEnvKey.OutputDir.value: str(self.workspace.output_dir),
-            RobotoEnvKey.InvocationId.value: "inv_LOCAL_DOCKER_INVOCATION",
-            RobotoEnvKey.OrgId.value: self.org_id,
-            RobotoEnvKey.RobotoServiceEndpoint.value: self.roboto_config.endpoint,
-            RobotoEnvKey.ApiKey.value: self.roboto_config.api_key,
-            RobotoEnvKey.ActionRuntimeConfigDir.value: str(self.workspace.config_dir),
-            RobotoEnvKey.ActionInputsManifest.value: str(self.workspace.input_data_manifest_file),
-            RobotoEnvKey.ActionParametersFile.value: str(self.workspace.parameters_file),
-            RobotoEnvKey.DatasetMetadataChangesetFile.value: str(self.workspace.dataset_metadata_changeset_file),
-            RobotoEnvKey.DryRun.value: str(self.dry_run).lower(),
-            RobotoEnvKey.RobotoEnv.value: f"LOCAL ({socket.getfqdn()})",
-            "HOME": str(self.workspace.root),
-        }
-
-        if self.log_level is not None:
-            env_vars[RobotoEnvKey.LogLevel.value] = self.log_level
-
-        if self.provided_params:
-            for param_name, param_value in self.provided_params.items():
-                env_var_name = RobotoEnvKey.for_parameter(param_name)
-                env_vars[env_var_name] = str(param_value)
-
-        return env_vars
 
     def __execute_container(self, cmd: list[str]) -> None:
         """Run ``cmd`` until the container exits, then delete the secrets file and, if asked to, the workspace."""
@@ -244,9 +261,11 @@ class DockerActionRunner:
         if self.action_source.action_record is not None and self.action_source.action_record.uri:
             return self.action_source.action_record.uri
 
+        # Reached for an action fetched from Roboto whose record names no image, such as one that ships only a Python
+        # file, which Roboto runs without an image of its own.
+        record = self.action_source.action_record
+        action_name = f"Action '{record.name}'" if record is not None else "The action"
         raise ActionRuntimeException(
-            "Cannot resolve Docker image for action execution. "
-            "For local actions, a Dockerfile must exist in the action root directory. "
-            "For platform actions, the action record must have an image_uri specified. "
-            "Please check your action configuration."
+            f"{action_name} has no container image to run. An action that ships only a Python file runs only from its "
+            "local directory: run `roboto actions invoke-local <directory>` on a directory that holds its action.json."
         )

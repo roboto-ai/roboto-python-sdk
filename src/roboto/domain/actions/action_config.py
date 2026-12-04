@@ -6,6 +6,7 @@
 
 import pathlib
 import typing
+import warnings
 
 import pydantic
 from pydantic import ConfigDict
@@ -41,13 +42,17 @@ V1_FIELDS = (
     "requires_downloaded_inputs",
     "timeout",
 )
-"""Fields only a v1 file may set. A v2 file states what its action runs inside ``release`` instead."""
+"""Fields only a v1 file may set. A v2 or v3 file states what its action runs inside ``release`` instead."""
 
-SUPPORTED_SCHEMA_VERSIONS = (1, 2)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
+"""Values of ``schema_version`` the SDK reads. ``3`` is the current schema."""
+
+_SUBSTRATES = ("fargate", "microvm")
+_CONTAINER_FIELDS = ("entry_point", "command", "env_vars", "workdir")
 
 
 class ActionConfigExecutable(ReleaseExecutable):
-    """What a v2 file's release runs: a container ``image_ref``, or a Python file named by its path.
+    """What a v2 or v3 file's release runs: a container ``image_ref``, or a Python file named by its path.
 
     The Python file is read when the action is created and sent as the release's ``payload``. The executable
     may name neither when ``roboto actions create --image`` or ``--payload`` supplies the code, as it must
@@ -67,7 +72,7 @@ class ActionConfigExecutable(ReleaseExecutable):
 
 
 class ActionConfigRelease(CreateReleaseRequest):
-    """A v2 file's ``release``: :py:class:`CreateReleaseRequest`, with ``grants`` required and the
+    """A v2 or v3 file's ``release``: :py:class:`CreateReleaseRequest`, with ``grants`` required and the
     executable allowed to name a Python file."""
 
     grants: list[str] = pydantic.Field(min_length=1)
@@ -102,21 +107,30 @@ class ActionConfig(pydantic.BaseModel):
     """An ``action.json`` file: what ``roboto actions create --from-file`` creates an action from, what
     ``roboto actions invoke-local`` runs, and what ``roboto actions init`` templates.
 
-    Two schemas share the file, told apart by ``schema_version``:
+    Three schemas share the file, told apart by ``schema_version``:
 
-    - v2 (``"schema_version": 2``) is the body of ``POST /v1/actions/<name>``
+    - v3 (``"schema_version": 3``), the current schema, is the body of ``POST /v1/actions/<name>``
       (:py:class:`CreateVersionedActionRequest`) as a file: ``name``, ``description``, ``short_description``,
       ``tags``, ``metadata``, and ``release``, an :py:class:`ActionConfigRelease`. The field names and units
-      are the API's.
+      are the API's. A release that names ``substrate``, ``substrate_config`` or ``runner`` is refused:
+      Roboto chooses the runner.
+    - v2 (``"schema_version": 2``) reads as v3 does, and also accepts a release written for SDK 0.66, which
+      named ``substrate`` (``"fargate"`` or ``"microvm"``) and ``substrate_config``. Reading such a file emits a
+      ``UserWarning`` and translates the release: ``substrate`` is ignored, the ``entry_point``, ``command``,
+      ``env_vars`` and ``workdir`` of a ``"fargate"`` ``substrate_config`` become ``container``, and a
+      ``"fargate"`` release that leaves ``requires_downloaded_inputs`` out gets ``True``, as SDK 0.66 sent
+      for it. A ``"microvm"`` release that leaves it out keeps it unset, so Roboto decides. A release that names
+      both ``container`` and ``substrate_config`` is refused, and so is ``runner``.
     - v1 (no ``schema_version``, or ``1``) is the legacy schema, which describes a container. The SDK
       translates it as the platform translates an action created through ``POST /v1/actions``, so a v1 file
       creates the action it always did.
 
-    A field from the other schema is refused. Unknown fields are ignored.
+    A field from another schema is refused. Unknown fields are ignored.
     """
 
     schema_version: typing.Optional[int] = None
-    """``2`` for the current schema; absent or ``1`` for the legacy one."""
+    """``3`` for the current schema, ``2`` for the one SDK 0.66 and 0.67 wrote, and absent or ``1`` for the legacy
+    one."""
 
     # Required
     name: str
@@ -138,9 +152,9 @@ class ActionConfig(pydantic.BaseModel):
     metadata: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Key-value metadata to set on the action."""
 
-    # v2 only
+    # v2 and v3 only
     release: typing.Optional[ActionConfigRelease] = None
-    """The release to publish. Required in a v2 file."""
+    """The release to publish. Required in a v2 or v3 file."""
 
     # v1 only
     compute_requirements: typing.Optional[ComputeRequirements] = None
@@ -193,6 +207,9 @@ class ActionConfig(pydantic.BaseModel):
     def from_file(cls, path: pathlib.Path) -> "ActionConfig":
         """Read an action configuration from a JSON file, such as ``action.json``.
 
+        A ``schema_version`` 2 file whose release names ``substrate`` or ``substrate_config`` emits a
+        ``UserWarning`` saying how its release is translated.
+
         Args:
             path: Path to the JSON file.
 
@@ -207,33 +224,36 @@ class ActionConfig(pydantic.BaseModel):
 
     @property
     def effective_schema_version(self) -> int:
-        """The schema the file is written in: ``1`` or ``2``."""
+        """The schema the file is written in: ``1``, ``2`` or ``3``."""
         return self.schema_version if self.schema_version is not None else 1
 
     @pydantic.model_validator(mode="before")
     def enforce_invariants(cls, values: typing.Any) -> typing.Any:
-        """Reject a file that mixes the two schemas, names an unknown schema, or sets both ``docker_config`` and
-        ``image_uri``."""
+        """Reject a file that mixes schemas, names an unknown schema, or sets both ``docker_config`` and
+        ``image_uri``, and translate a v2 release written for SDK 0.66."""
         if not isinstance(values, dict):
             return values
         schema_version = values.get("schema_version")
         if schema_version is not None and schema_version not in SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError(
-                f"schema_version {schema_version!r} is not one this SDK reads; use 2, or omit it for the legacy schema"
+                f"schema_version {schema_version!r} is not one this SDK reads; it reads 1, 2 and 3. Use 3, or omit "
+                "it for the legacy schema"
             )
-        if schema_version == 2:
+        if schema_version in (2, 3):
             # A key holding None or an empty collection is unset: a dumped and re-validated config carries
             # every field, at its default.
             v1_fields = sorted(field for field in V1_FIELDS if values.get(field) not in (None, [], {}))
             if v1_fields:
                 raise ValueError(
-                    f"a schema_version 2 action.json states what it runs inside 'release', so {v1_fields} "
-                    "do not belong at its top level"
+                    f"a schema_version {schema_version} action.json states what it runs inside 'release', so "
+                    f"{v1_fields} do not belong at its top level"
                 )
             if values.get("release") is None:
-                raise ValueError("a schema_version 2 action.json must have a 'release'")
+                raise ValueError(f"a schema_version {schema_version} action.json must have a 'release'")
+            if schema_version == 2 and isinstance(values["release"], dict):
+                values = {**values, "release": _release_without_substrate(values["release"])}
         elif values.get("release") is not None:
-            raise ValueError("'release' needs \"schema_version\": 2; a legacy action.json has none")
+            raise ValueError("'release' needs \"schema_version\": 3; a legacy action.json has none")
         if values.get("docker_config") and values.get("image_uri"):
             raise ValueError(
                 "'docker_config' and 'image_uri' are mutually exclusive configuration options. "
@@ -247,19 +267,19 @@ class ActionConfig(pydantic.BaseModel):
         """Return the ``POST /v1/actions/<name>`` body this file describes.
 
         Args:
-            base_dir: The directory holding the file, which a v2 executable's ``python`` path is relative to.
+            base_dir: The directory holding the file, which a v2 or v3 executable's ``python`` path is relative to.
 
         Raises:
-            ValueError: A v1 file names no ``image_uri``, or a v2 file's release names no executable; the
-                platform needs one to create an action.
-            OSError: A v2 file names a Python file that cannot be read.
+            ValueError: A v1 file names no ``image_uri``, or a v2 or v3 file's release names no executable;
+                Roboto needs one to create an action.
+            OSError: A v2 or v3 file names a Python file that cannot be read.
         """
         return CreateVersionedActionRequest(
             description=self.description,
             short_description=self.short_description,
             tags=self.tags,
             metadata=self.metadata,
-            release=self.__v2_release(self.release, base_dir) if self.release is not None else self.__v1_release(),
+            release=self.__v3_release(self.release, base_dir) if self.release is not None else self.__v1_release(),
         )
 
     def __v1_release(self) -> CreateReleaseRequest:
@@ -292,7 +312,7 @@ class ActionConfig(pydantic.BaseModel):
         )
 
     @staticmethod
-    def __v2_release(release: ActionConfigRelease, base_dir: pathlib.Path) -> CreateReleaseRequest:
+    def __v3_release(release: ActionConfigRelease, base_dir: pathlib.Path) -> CreateReleaseRequest:
         executable = release.executable
         if executable.image_ref is None and executable.python is None:
             raise ValueError(
@@ -312,3 +332,59 @@ class ActionConfig(pydantic.BaseModel):
         )
 
     model_config = ConfigDict(extra="ignore")
+
+
+def _release_without_substrate(release: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """Return a v2 file's release with SDK 0.66's ``substrate`` and ``substrate_config`` translated away.
+
+    ``ActionConfig`` describes the translation. A release that names neither is returned as it is; any other emits
+    a ``UserWarning`` describing what was translated.
+    """
+    named = [key for key in ("substrate", "substrate_config") if key in release]
+    if not named:
+        return release
+    substrate = release.get("substrate")
+    if substrate is not None and substrate not in _SUBSTRATES:
+        raise ValueError(f"release.substrate must be 'fargate' or 'microvm', not {substrate!r}")
+    substrate_config = release.get("substrate_config")
+    if substrate_config is not None and release.get("container") is not None:
+        raise ValueError(
+            "release sets both 'container' and 'substrate_config'; put the container settings in 'container' only"
+        )
+
+    translated = {key: value for key, value in release.items() if key not in named}
+    moved_container = False
+    if substrate_config is not None:
+        if not isinstance(substrate_config, dict):
+            raise ValueError("release.substrate_config must be an object")
+        kind = substrate_config.get("substrate", substrate)
+        if kind not in _SUBSTRATES:
+            raise ValueError("release.substrate_config.substrate must be 'fargate' or 'microvm'")
+        # A "microvm" substrate_config has no settings, so it is dropped.
+        if kind == "fargate":
+            translated["container"] = {
+                key: substrate_config[key] for key in _CONTAINER_FIELDS if key in substrate_config
+            }
+            moved_container = True
+    # A "microvm" release that left this out stays unset, so Roboto may run it on the light runner.
+    downloads_inputs = substrate == "fargate" and release.get("requires_downloaded_inputs") is None
+    if downloads_inputs:
+        translated["requires_downloaded_inputs"] = True
+
+    named_text = " and ".join(f"'{key}'" for key in named)
+    message = [
+        f"{named_text} in this schema_version 2 action.json's release {'are' if len(named) > 1 else 'is'} "
+        "ignored: Roboto chooses the runner."
+    ]
+    if moved_container:
+        message.append("The container settings in 'substrate_config' are sent as 'container'.")
+    if downloads_inputs:
+        message.append("'requires_downloaded_inputs' is sent as true, which SDK 0.66 assumed when a file left it out.")
+    fixes = ['set "schema_version": 3', f"remove {named_text}"]
+    if moved_container:
+        fixes.append("move the container settings into 'container'")
+    if downloads_inputs:
+        fixes.append("set 'requires_downloaded_inputs': true")
+    message.append(f"To stop this warning, {', '.join(fixes[:-1])} and {fixes[-1]}.")
+    warnings.warn(" ".join(message), UserWarning, stacklevel=2)
+    return translated

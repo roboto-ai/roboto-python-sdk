@@ -17,9 +17,7 @@ from ...common_args import (
     parse_action_reference_string,
 )
 from ...context import CLIContext
-from ...validation import (
-    pydantic_validation_handler,
-)
+from ..action_config_file import read_action_config
 
 
 @dataclasses.dataclass
@@ -72,6 +70,22 @@ class ActionSource:
         elif self.action_record and self.action_record.requires_downloaded_inputs is not None:
             return self.action_record.requires_downloaded_inputs
         return True
+
+    @property
+    def local_python_file(self) -> typing.Optional[pathlib.Path]:
+        """Python file a local action runs as a script, or ``None`` when the action runs in its own container.
+
+        Set for an action read from a local directory whose ``action.json`` ``release`` names a Python file and no
+        image and no container settings. Roboto runs such an action on the light runner, which runs the file as a
+        script rather than starting a container of the action's own.
+        """
+        if self.action_root is None or self.action_config is None or self.action_config.release is None:
+            return None
+        release = self.action_config.release
+        python = release.executable.python
+        if python is None or release.executable.image_ref is not None or release.container is not None:
+            return None
+        return self.action_root / python
 
     @property
     def container_params(self) -> typing.Optional[actions.ContainerParameters]:
@@ -144,8 +158,7 @@ def _load_local_action_from_path(path: typing.Optional[str]) -> ActionSource:
         print(f"Action root: {action_root}")
 
         action_config_path = action_root / "action.json"
-        with pydantic_validation_handler("action.json"):
-            action_config = actions.ActionConfig.from_file(action_config_path)
+        action_config = read_action_config(action_config_path, "action.json")
     except FileNotFoundError:
         # from None leaves the FileNotFoundError out of the traceback.
         raise ActionRuntimeException(

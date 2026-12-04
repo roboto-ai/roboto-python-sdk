@@ -72,3 +72,8 @@ Repository = "https://github.com/roboto-ai/roboto-python-sdk.git"
 
 [tool.setuptools.dynamic]
 version = {attr = "roboto.version.__version__"}
+
+# What `roboto actions invoke-local` builds Roboto's Python environment image from; not Python, so not packaged
+# without being named.
+[tool.setuptools.package-data]
+"roboto.cli.actions.invoke" = ["python_environment.Dockerfile", "requirements-image.lock"]

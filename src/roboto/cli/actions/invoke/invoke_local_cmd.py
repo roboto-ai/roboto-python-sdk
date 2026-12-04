@@ -9,6 +9,7 @@ import os
 import pathlib
 
 from ....action_runtime import (
+    ActionRuntimeException,
     prepare_invocation_input_data,
     prepare_invocation_parameters,
     prepare_metadata_changeset_manifest,
@@ -32,6 +33,12 @@ from .input_parsing import (
     parse_input_spec,
     validate_input_specification,
 )
+from .python_action_runner import (
+    NETWORKS,
+    LightRunnerLimits,
+    PythonActionRunner,
+    run_limits,
+)
 from .validation import (
     resolve_organization,
     validate_parameters,
@@ -45,7 +52,14 @@ SECTION_TEMPLATE = f"{'#' * 10} {{SECTION_NAME}} {'#' * 10}"
 
 
 def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse.ArgumentParser) -> None:
-    """Run an action on this machine in a Docker container, and print the setup steps and the container's output.
+    """Run an action on this machine, and print the setup steps and the action's output.
+
+    An action runs in a Docker container. A local action whose ``action.json`` ``release`` names a Python file and no
+    image or container settings runs in Roboto's Python environment image, as a script whose working directory is the
+    workspace's output directory. The image holds the Python, analysis packages and SDK a Python action finds on
+    Roboto. The first run builds it on this machine, for its architecture unless ``--platform`` names another, with the
+    SDK running this command, which takes a few minutes; later runs with the same SDK reuse it. A script that exits
+    non-zero, runs past its timeout (exit code 124), or is stopped with Ctrl-C ends the command with that exit code.
 
     The ``action_or_path`` argument and ``--workspace-dir`` decide which action runs and in which workspace
     directory:
@@ -61,11 +75,12 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
 
     An invalid input specification, such as ``--file-path`` without ``--dataset``, exits with status 2 after
     ``parser.error`` prints the usage text and the reason to stderr. Ctrl-C while the action runs stops the container,
-    killing it if it has not stopped within 5 seconds, and the command then ends normally after the same cleanup as a
-    finished run.
+    killing it if it has not stopped within 5 seconds. For an action in its own image, the command then ends normally
+    after the same cleanup as a finished run.
 
     Raises:
-        ActionRuntimeException: No ``action.json`` is found for a local action.
+        ActionRuntimeException: No ``action.json`` is found for a local action, or the Python file its ``release``
+            names does not exist.
         ValueError: A ``--parameter`` names a parameter the action does not define.
     """
     print(SECTION_TEMPLATE.format(SECTION_NAME="setup"))
@@ -74,6 +89,12 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
 
     action_or_path = getattr(args, "action_or_path", None)
     action_source = resolve_action_source(action_or_path, args, context)
+    python_file = action_source.local_python_file
+    # Checked before any setup: Docker would otherwise mount the missing path by creating a directory there.
+    if python_file is not None and not python_file.is_file():
+        raise ActionRuntimeException(
+            f"action.json names {python_file} in `release.executable.python`, but that file does not exist."
+        )
 
     if action_source.is_local and args.workspace_dir is not None:
         print(
@@ -121,6 +142,12 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
 
     dataset_id = getattr(args, "dataset_id", None) or actions.InvocationDataSource.unspecified().data_source_id
 
+    release = action_source.action_config.release if action_source.action_config else None
+    # local_python_file is set only with a release; checking both narrows release's type.
+    if python_file is not None and release is not None:
+        _run_python_action(args, context, release, python_file, workspace, org_id, dataset_id)
+        return
+
     runner = DockerActionRunner(
         workspace=workspace,
         action_source=action_source,
@@ -135,6 +162,61 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
 
     print(SECTION_TEMPLATE.format(SECTION_NAME="action"))
     runner.run()
+
+
+def _run_python_action(
+    args: argparse.Namespace,
+    context: CLIContext,
+    release: actions.ActionConfigRelease,
+    python_file: pathlib.Path,
+    workspace: Workspace,
+    org_id: str,
+    dataset_id: str,
+) -> None:
+    """Run a local action's Python file in Roboto's Python environment, limited as the light runner would limit it.
+
+    Args:
+        args: Parsed command-line arguments, whose Python-action flags override the limits.
+        context: CLI context whose client fetches the light runner's limits and whose configuration the run uses.
+        release: ``release`` from the action's ``action.json``.
+        python_file: Python file the ``release`` names.
+        workspace: Workspace already holding the run's parameters and input data.
+        org_id: ID of the organization the action runs in.
+        dataset_id: ID of the dataset passed to the action in ``ROBOTO_DATASET_ID``.
+
+    Raises:
+        SystemExit: The run ends with a non-zero exit code, which the command then ends with.
+    """
+    limits = run_limits(
+        light_runner=LightRunnerLimits.fetch(context.roboto_client, org_id),
+        release_timeout_s=release.timeout_s_default,
+        cpus=args.cpus,
+        memory_mib=args.memory,
+        resource_limits=not args.no_resource_limits,
+        timeout_s=args.run_timeout,
+        network=args.network,
+    )
+    if limits.network != "none" and release.egress is not actions.EgressPosture.Open:
+        print(
+            "Note: on Roboto this action reaches only Roboto's API and storage unless action.json sets "
+            "`release.egress` to `open`; here it can reach the internet too. Pass --network none to run it with no "
+            "network.",
+            flush=True,
+        )
+    print(SECTION_TEMPLATE.format(SECTION_NAME="action"))
+    exit_code = PythonActionRunner(
+        workspace=workspace,
+        python_file=python_file,
+        org_id=org_id,
+        dataset_id=dataset_id,
+        roboto_config=context.roboto_config,
+        limits=limits,
+        dry_run=getattr(args, "dry_run", False),
+        log_level=args.log_level,
+        platform=args.platform,
+    ).run()
+    if exit_code != 0:
+        raise SystemExit(exit_code)
 
 
 def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
@@ -168,6 +250,54 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
             "Workspace directory for local execution. "
             "Only applicable when invoking a platform action (not an action defined in a local directory). "
             "If not specified, a temporary directory is created."
+        ),
+    )
+    python_group = parser.add_argument_group(
+        "Python actions",
+        "How a local action that ships only a Python file runs. It runs in Roboto's Python environment image: Python, "
+        "the analysis packages Roboto's runners carry, and this SDK. The first run builds the image on this machine, "
+        "which takes a few minutes; later runs with the same SDK reuse it. By default the action runs as close to "
+        "Roboto's light runner as Docker allows. These flags are ignored for an action that runs its own image.",
+    )
+    python_group.add_argument(
+        "--platform",
+        help=(
+            "Docker platform to build Roboto's Python environment image for and run in, such as ``linux/amd64`` or "
+            "``linux/arm64``. Defaults to this machine's."
+        ),
+    )
+    python_group.add_argument(
+        "--cpus",
+        type=float,
+        help="CPUs the run may use. Defaults to the light runner's.",
+    )
+    python_group.add_argument(
+        "--memory",
+        type=int,
+        metavar="MIB",
+        help="Memory the run may use, in MiB. Defaults to the light runner's; a run that uses more is killed.",
+    )
+    python_group.add_argument(
+        "--no-resource-limits",
+        action="store_true",
+        help="Let the run use every CPU and all the memory Docker has, ignoring --cpus and --memory.",
+    )
+    python_group.add_argument(
+        "--run-timeout",
+        type=int,
+        metavar="SECONDS",
+        help=(
+            "Kill the run after this many seconds, ending the command with exit code 124. Defaults to "
+            "``release.timeout_s_default`` in action.json, else the light runner's longest run; ``0`` sets none."
+        ),
+    )
+    python_group.add_argument(
+        "--network",
+        choices=NETWORKS,
+        help=(
+            "Docker network to run in. Defaults to ``bridge``, the closest a local run gets to Roboto, where an action "
+            "reaches Roboto's API and storage, and the internet too only when ``release.egress`` is ``open``. "
+            "``none`` cuts off every request, Roboto's included."
         ),
     )
     parser.add_argument(

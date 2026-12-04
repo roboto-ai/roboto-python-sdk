@@ -5,6 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import argparse
+import os
 import pathlib
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 from cookiecutter.exceptions import CookiecutterException
 from cookiecutter.main import cookiecutter
 
+from ... import version as sdk_version
 from ..command import RobotoCommand
 from ..context import CLIContext
 from ..setup.prerequisites import DOCKER_INSTALL_URL
@@ -21,9 +23,38 @@ from ..terminal import print_error_and_exit, print_warning
 COOKIECUTTER_REPO = "https://github.com/roboto-ai/cookiecutter-roboto-actions.git"
 GIT_INSTALL_URL = "https://git-scm.com/downloads"
 
-COOKIECUTTER_CHECKOUT = "v2"
-"""The template branch whose action.json uses ``schema_version`` 2. Earlier SDKs take the default branch,
-whose action.json uses the legacy schema they read."""
+TEMPLATE_BRANCH = "v3"
+"""Branch of the action package template whose action.json uses ``schema_version`` 3, the schema this SDK reads.
+
+Each version of the SDK is tagged on this branch as ``v<version>`` (``v0.68.0``), and ``roboto actions init`` creates
+the package from the tag of its own version, so the package matches the SDK that created it. An SDK whose version has
+no tag, such as one run from source that was never built (version ``0.0.0``), takes the branch's latest commit.
+"""
+
+
+TEMPLATE_LOOKUP_TIMEOUT_S = 30
+"""How long ``roboto actions init`` waits for Git to say whether the template repository has this SDK's tag."""
+
+
+def _template_ref() -> str:
+    """Return this SDK's version tag if the template repository has it, else ``TEMPLATE_BRANCH``.
+
+    When Git cannot reach the repository within :py:data:`TEMPLATE_LOOKUP_TIMEOUT_S`, or the repository asks for
+    credentials, this returns the branch, and the clone that follows fails with Git's message.
+    """
+    tag = f"v{sdk_version.__version__}"
+    try:
+        lookup = subprocess.run(  # noqa: S603
+            ["git", "ls-remote", "--exit-code", "--tags", COOKIECUTTER_REPO, f"refs/tags/{tag}"],  # noqa: S607
+            capture_output=True,
+            check=False,
+            # Never stop at a username prompt: the template repository is public, so a prompt means it is unreachable.
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            timeout=TEMPLATE_LOOKUP_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return TEMPLATE_BRANCH
+    return tag if lookup.returncode == 0 else TEMPLATE_BRANCH
 
 
 def init(args: argparse.Namespace, context: CLIContext, parser: argparse.ArgumentParser) -> None:
@@ -69,7 +100,7 @@ def init(args: argparse.Namespace, context: CLIContext, parser: argparse.Argumen
         try:
             cookiecutter(
                 COOKIECUTTER_REPO,
-                checkout=COOKIECUTTER_CHECKOUT,
+                checkout=_template_ref(),
                 output_dir=str(path),
                 default_config=cookiecutter_config,  # type: ignore
             )
