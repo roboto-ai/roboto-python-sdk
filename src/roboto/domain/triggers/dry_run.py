@@ -81,7 +81,8 @@ class ConditionLeafTrace(pydantic.BaseModel):
     """Value the event supplied for ``field``, or ``None`` if the field did not resolve.
 
     A field does not resolve when the record it names is missing, the key is absent, or the field names a topic or
-    message path, which no platform event supplies.
+    message path, which no platform event supplies. A ``device.`` field gives a list instead, with the value of each of
+    the event's devices, and an empty list when the event has no device.
     """
 
     passed: bool

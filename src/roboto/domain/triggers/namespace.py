@@ -4,9 +4,14 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import collections.abc
 import typing
 
 from ...experimental import events as experimental_events
+from ...experimental.sessions import (
+    SessionDevice,
+    SessionRecord,
+)
 from ...updates import MetadataChangeset
 from ..platform_events import (
     ENVELOPE_ROOT,
@@ -60,6 +65,38 @@ def session_event_root(record: experimental_events.EventRecord) -> dict[str, typ
     }
 
 
+def session_root(
+    record: SessionRecord,
+    devices: collections.abc.Sequence[SessionDevice],
+) -> dict[str, typing.Any]:
+    """Build the ``session`` root a trigger reads for a session's platform events.
+
+    Roboto calls this when a trigger's condition or target templates read the ``session`` root of a
+    :py:attr:`~roboto.domain.platform_events.PlatformEventType.SessionIngested` or
+    :py:attr:`~roboto.domain.platform_events.PlatformEventType.SessionEventCreated` platform event.
+    :py:func:`~roboto.domain.triggers.platform_event_sample` builds those platform events' samples through it, so most
+    code never calls it. The root holds the session's record, plus ``device_ids``, the IDs of the devices attached to
+    the session, and ``device_type_ids``, the IDs of their device types. Both are sorted, and each device type ID
+    appears once. A condition walks only nested mappings, so it cannot read the fields of device records held in a
+    list; the two flat lists of IDs let ``session.device_type_ids CONTAINS "dt_<id>"`` match a session with a device of
+    that type. Both are empty for a session with no devices, and a device with no type adds nothing to
+    ``device_type_ids``.
+
+    Args:
+        record: Record of the session, a ``roboto.experimental.sessions.SessionRecord``.
+        devices: Devices attached to the session, whether attached directly or inferred from its files, as
+            ``roboto.experimental.sessions.SessionDevice`` values.
+
+    Returns:
+        The root, as a dictionary of JSON-compatible values.
+    """
+    return {
+        **record.model_dump(mode="json"),
+        "device_ids": sorted(device.device_id for device in devices),
+        "device_type_ids": sorted({device.device_type_id for device in devices if device.device_type_id is not None}),
+    }
+
+
 @typing.runtime_checkable
 class NamespaceSource(typing.Protocol):
     """Loader of the entity records a platform event's roots name, such as ``dataset`` and ``file``.
@@ -83,6 +120,24 @@ class NamespaceSource(typing.Protocol):
         """
         ...
 
+    def members_for_root(
+        self, root: str, event: PlatformEvent
+    ) -> collections.abc.Sequence[typing.Mapping[str, typing.Any]]:
+        """Load every record a root that may hold several, such as ``device``, holds for ``event``.
+
+        Args:
+            root: One of :py:data:`~roboto.domain.platform_events.MEMBER_ROOTS` that ``event``'s type exposes.
+                ``record_for_root`` is never asked for such a root.
+            event: Platform event whose payload identifies the entities.
+
+        A class that subclasses ``NamespaceSource`` inherits this default, which returns no records for every root.
+
+        Returns:
+            The records, as mappings of JSON-compatible values. Empty when the root holds none for ``event``, such as
+            a dataset with no device.
+        """
+        return ()
+
 
 class EventNamespace:
     """Namespace of the values a trigger's condition and target templates read for one platform event, by dotted path.
@@ -90,8 +145,9 @@ class EventNamespace:
     Roboto builds one for each platform event it evaluates triggers on, and
     :py:func:`~roboto.domain.triggers.platform_event_sample` builds one over sample records. A path such as
     ``dataset.metadata.vehicle_id`` starts with a root, which names a record, and continues through that record's
-    nested mappings. A condition reads whole records with ``record``, and a template reads single paths with
-    ``resolve``, which makes the namespace a :py:class:`~roboto.templating.VariableResolver`. The roots:
+    nested mappings. A condition reads whole records with ``record``, or with ``members`` for a root that may hold
+    several, such as ``device``. A template reads single paths with ``resolve``, which makes the namespace a
+    :py:class:`~roboto.templating.VariableResolver`. The roots:
 
     - ``envelope``: the event's own fields, with its payload under ``data``.
     - ``changed``: the metadata fields a metadata update set, with their new values. Empty for other events.
@@ -126,12 +182,16 @@ class EventNamespace:
         *,
         trigger: typing.Optional[TriggerRecord] = None,
         _records: typing.Optional[dict[str, typing.Optional[typing.Mapping[str, typing.Any]]]] = None,
+        _members: typing.Optional[dict[str, tuple[typing.Mapping[str, typing.Any], ...]]] = None,
     ) -> None:
         self.__event = event
         self.__source = source
         self.__trigger = trigger
         self.__records: dict[str, typing.Optional[typing.Mapping[str, typing.Any]]] = (
             _records if _records is not None else {}
+        )
+        self.__members: dict[str, tuple[typing.Mapping[str, typing.Any], ...]] = (
+            _members if _members is not None else {}
         )
 
     def bound_to(self, trigger: TriggerRecord) -> "EventNamespace":
@@ -143,7 +203,9 @@ class EventNamespace:
         Args:
             trigger: Trigger whose condition and targets are being evaluated.
         """
-        return EventNamespace(self.__event, self.__source, trigger=trigger, _records=self.__records)
+        return EventNamespace(
+            self.__event, self.__source, trigger=trigger, _records=self.__records, _members=self.__members
+        )
 
     def record(self, root: str) -> typing.Optional[typing.Mapping[str, typing.Any]]:
         """Return the record ``root`` names, fetching an entity's record from the source at most once.
@@ -174,6 +236,19 @@ class EventNamespace:
         if root not in self.__records:
             self.__records[root] = self.__source.record_for_root(root, self.__event)
         return self.__records[root]
+
+    def members(self, root: str) -> tuple[typing.Mapping[str, typing.Any], ...]:
+        """Return every record ``root`` holds, fetching them from the source at most once.
+
+        Args:
+            root: One of :py:data:`~roboto.domain.platform_events.MEMBER_ROOTS`, such as ``"device"``.
+
+        Returns:
+            The records the source returns for ``root``.
+        """
+        if root not in self.__members:
+            self.__members[root] = tuple(self.__source.members_for_root(root, self.__event))
+        return self.__members[root]
 
     def get(self, path: str) -> typing.Any:
         """Return the value at a dotted path such as ``dataset.metadata.vehicle_id``, or ``None`` if it is missing.
@@ -273,4 +348,5 @@ __all__ = [
     "EventNamespace",
     "NamespaceSource",
     "session_event_root",
+    "session_root",
 ]

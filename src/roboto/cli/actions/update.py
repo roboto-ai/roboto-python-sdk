@@ -9,6 +9,7 @@ import json
 import typing
 
 from ...domain import actions
+from ...exceptions import RobotoConflictException
 from ...sentinels import NotSet, null
 from ...updates import MetadataChangeset
 from ..command import (
@@ -28,11 +29,13 @@ from ..terminal import print_error_and_exit
 from ..validation import (
     pydantic_validation_handler,
 )
+from .release_conflict import report_release_conflict
 from .release_flags import overlay_release_flags
 
 RELEASE_ARGS = (
     "image",
     "payload",
+    "can_host_python_actions",
     "timeout",
     "put_parameters",
     "remove_parameters",
@@ -45,6 +48,8 @@ RELEASE_ARGS = (
     "env",
     "grant",
     "egress",
+    "output",
+    "staged_inputs",
     "requires_downloaded_inputs",
     "release_version",
 )
@@ -77,10 +82,8 @@ def build_release(args: argparse.Namespace, latest: actions.ActionVersion) -> ac
                 "grants",
                 "parameters",
                 "container",
-                "requires_downloaded_inputs",
-                "output",
-                "egress",
                 "launch_requirements",
+                "can_host_python_actions",
             }
         ),
         "executable": {"image_ref": latest.executable.image_ref} if latest.executable.image_ref is not None else {},
@@ -122,7 +125,8 @@ def update(args: argparse.Namespace, context: CLIContext, parser: argparse.Argum
 
     Only the properties the options name change. A compute requirement or container parameter left out keeps the
     action's current value. An empty ``--description`` or ``--short-description`` clears it, as ``null`` does. Exits
-    with status 1 when the options request no change.
+    with status 1 when the options request no change. A release the action already runs publishes nothing, which is
+    not an error; any other conflict, such as a ``--release-version`` the action has already used, exits with status 1.
     """
     action = actions.Action.from_name(
         name=args.action,
@@ -140,7 +144,16 @@ def update(args: argparse.Namespace, context: CLIContext, parser: argparse.Argum
     if not changes:
         print_error_and_exit("No updates specified. Nothing to do.")
 
-    action.update(**changes)
+    try:
+        action.update(**changes)
+    except RobotoConflictException as conflict:
+        # Action.update publishes the release before it edits descriptions, tags and metadata, so a refused release
+        # leaves those edits unsent.
+        report_release_conflict(conflict, action.name)
+        details = {field: value for field, value in changes.items() if field not in ("release", "labels")}
+        if not details:
+            return
+        action.update(**details)
 
     print(f"Successfully updated action '{action.name}'. Record: ")
     print(json.dumps(action.to_dict(), indent=2))

@@ -21,8 +21,10 @@ from ...common_args import (
 )
 from ...context import CLIContext
 from .cli_args import (
+    OUTPUT_METAVAR,
     add_input_specification_args,
     add_parameter_args,
+    upload_destination_from_output,
 )
 from .input_parsing import (
     parse_input_spec,
@@ -34,7 +36,8 @@ def invoke_hosted(args: argparse.Namespace, context: CLIContext, parser: argpars
     """Queue an invocation of an action in Roboto's compute environment and print the new invocation's ID.
 
     It returns once Roboto accepts the invocation, not when the action finishes running. Input flags that conflict,
-    or ``--file-path`` without ``--dataset``, abort with a usage error before anything is submitted.
+    ``--file-path`` without ``--dataset``, or ``--output-dataset-id`` with an ``--output`` that names another
+    destination, abort with a usage error before anything is submitted.
     """
     validate_input_specification(args, parser)
 
@@ -59,9 +62,7 @@ def invoke_hosted(args: argparse.Namespace, context: CLIContext, parser: argpars
     env_vars[RobotoEnvKey.LogLevel.value] = args.log_level
     container_parameters.env_vars = env_vars
 
-    upload_destination: typing.Optional[actions.InvocationUploadDestination] = None
-    if args.output_dataset_id:
-        upload_destination = actions.InvocationUploadDestination.dataset(args.output_dataset_id)
+    upload_destination = parse_upload_destination(args, parser)
 
     invocation_input = parse_input_spec(args)
 
@@ -88,6 +89,36 @@ def invoke_hosted(args: argparse.Namespace, context: CLIContext, parser: argpars
     )
 
     print(f"Queued invocation of '{action.record.reference}'. Invocation ID: '{invocation.id}'")
+
+
+def parse_upload_destination(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> typing.Optional[actions.InvocationUploadDestination]:
+    """Build the upload destination ``--output-dataset-id`` or ``--output`` states, or ``None`` when neither is given.
+
+    Raises:
+        SystemExit: Both flags are given and ``--output`` does not name the same dataset. ``parser.error`` prints the
+            usage text and the reason to stderr.
+    """
+    output: typing.Optional[actions.InvocationUploadDestination] = args.output
+    if args.output_dataset_id is None:
+        return output
+    dataset_destination = actions.InvocationUploadDestination.dataset(args.output_dataset_id)
+    if output is not None and output != dataset_destination:
+        parser.error(
+            f"--output-dataset-id {args.output_dataset_id} cannot be combined with --output {_output_value(output)}: "
+            "each states where the outputs go"
+        )
+    return dataset_destination
+
+
+def _output_value(destination: actions.InvocationUploadDestination) -> str:
+    """Return the ``--output`` value that states ``destination``."""
+    if destination.destination_type is actions.UploadDestinationType.Artifacts:
+        return actions.OutputChannel.Artifacts.value
+    if destination.destination_type is actions.UploadDestinationType.NoneCollected:
+        return actions.OutputChannel.NoneCollected.value
+    return str(destination.destination_id)
 
 
 def invoke_parser(parser: argparse.ArgumentParser) -> None:
@@ -118,6 +149,21 @@ def invoke_parser(parser: argparse.ArgumentParser) -> None:
         help=(
             "Unique identifier for a dataset to which any files written to the "
             "invocation's output directory will be uploaded."
+        ),
+    )
+
+    parser.add_argument(
+        "--output",
+        type=upload_destination_from_output,
+        metavar=OUTPUT_METAVAR,
+        help=(
+            "Where the invocation's outputs go. ``artifacts`` keeps them as artifacts of the invocation. ``none`` "
+            "collects nothing. Any other value is the ID of a dataset to upload them into, as with "
+            "--output-dataset-id. It applies when the action's version lets each invocation choose "
+            "(``invocation_chooses``); Roboto refuses a destination that contradicts the version's output "
+            "requirement. Keeping artifacts or collecting nothing lets the invocation stay on the light runner, which "
+            "uploading into a dataset rules out. Cannot be combined with --output-dataset-id unless both name the "
+            "same dataset. With neither flag, the version's output requirement decides where the outputs go."
         ),
     )
 

@@ -63,10 +63,20 @@ class InvocationDataSource(pydantic.BaseModel):
 
 
 class UploadDestinationType(enum.Enum):
-    """Kind of place an invocation's outputs are uploaded to."""
+    """Kind of place an invocation's outputs go.
+
+    An invocation states one in :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination`, and
+    :py:attr:`InvocationRecord.upload_destination` reports where its outputs went.
+    """
 
     Dataset = "Dataset"
-    """Dataset to upload outputs to. The default."""
+    """Dataset to upload outputs to, named by ``destination_id``. The default."""
+
+    Artifacts = "Artifacts"
+    """Artifacts of the invocation: Roboto keeps the outputs with the invocation. Takes no ``destination_id``."""
+
+    NoneCollected = "None"
+    """Nowhere: Roboto collects no outputs. Takes no ``destination_id``."""
 
     Unknown = "Unknown"
     """Destination type this SDK version does not recognize.
@@ -77,13 +87,17 @@ class UploadDestinationType(enum.Enum):
 
 
 class InvocationUploadDestination(pydantic.BaseModel):
-    """Where Roboto uploads the files an action writes to its output directory."""
+    """Where Roboto puts the files an action writes to its output directory.
+
+    Constructing a destination of type ``Artifacts`` or ``NoneCollected`` with a ``destination_id`` raises
+    ``pydantic.ValidationError``.
+    """
 
     destination_type: UploadDestinationType = UploadDestinationType.Dataset
     """Kind of destination. Defaults to a dataset."""
 
     destination_id: typing.Optional[str] = None
-    """ID of the destination: for a dataset destination, the dataset's ID."""
+    """ID of the destination: for a dataset destination, the dataset's ID. Unset for any other type."""
 
     @pydantic.field_validator("destination_type", mode="before")
     @classmethod
@@ -95,10 +109,22 @@ class InvocationUploadDestination(pydantic.BaseModel):
         if isinstance(value, UploadDestinationType):
             return value
 
-        if isinstance(value, str) and value not in UploadDestinationType.__members__:
+        if isinstance(value, str) and value not in {member.value for member in UploadDestinationType}:
             return UploadDestinationType.Unknown
 
         return value
+
+    @pydantic.model_validator(mode="after")
+    def _names_no_destination_for_artifacts_or_none(self) -> InvocationUploadDestination:
+        if self.destination_id is not None and self.destination_type in (
+            UploadDestinationType.Artifacts,
+            UploadDestinationType.NoneCollected,
+        ):
+            raise ValueError(
+                f"a destination of type {self.destination_type.value!r} names no destination_id: only a dataset "
+                "destination names one"
+            )
+        return self
 
     @classmethod
     def dataset(cls, dataset_id: str) -> InvocationUploadDestination:
@@ -177,8 +203,9 @@ class FileSelector(DataSelector):
     A RoboQL ``query`` can select the same files as ``dataset_id`` and ``paths``, across any number of datasets:
     ``dataset_id = "ds_12345" AND path LIKE "%.mcap"``.
 
-    Set at least one of ``query``, ``ids``, ``names``, and ``paths``. Constructing a file selector that sets none of
-    them raises ``pydantic.ValidationError``.
+    Set at least one of ``query``, ``ids``, ``names``, and ``paths``, and set ``exclude_paths`` only with ``paths``.
+    Constructing a file selector that sets none of the four, or sets ``exclude_paths`` without ``paths``, raises
+    ``pydantic.ValidationError``.
     """
 
     paths: typing.Optional[list[str]] = None
@@ -190,9 +217,28 @@ class FileSelector(DataSelector):
     through :py:func:`roboto.paths.path_to_pattern`.
     """
 
+    exclude_paths: typing.Optional[list[str]] = None
+    """Gitignore-style patterns for the files to leave out of those ``paths`` selects, such as ``**/debug/**``.
+
+    The patterns match by the same rules as ``paths``. A file that matches one is left out, even when it matches a
+    pattern in ``paths``. Files chosen by ``query``, ``ids`` or ``names`` are not affected; to leave files out of a
+    query, write a ``NOT_LIKE`` condition into it. ``None`` or an empty list leaves out none. Setting patterns without
+    ``paths`` raises ``pydantic.ValidationError``: to leave files out of a whole dataset, set ``paths`` to
+    ``["**/*"]``.
+    """
+
     @pydantic.model_validator(mode="after")
     def ensure_not_empty(self) -> FileSelector:
-        """Reject a selector that sets none of ``query``, ``ids``, ``names``, and ``paths``."""
+        """Reject a selector that sets ``exclude_paths`` without ``paths``, or none of the fields that select files.
+
+        The fields that select files are ``query``, ``ids``, ``names``, and ``paths``.
+        """
+        if self.exclude_paths and not self.paths:
+            raise ValueError(
+                "'exclude_paths' requires 'paths'. To leave files out of a whole dataset, "
+                "set 'paths' to ['**/*'], which selects every file."
+            )
+
         if not any([self.query, self.ids, self.names, self.paths]):
             raise ValueError("At least one file selector field must be provided!")
 
@@ -231,14 +277,21 @@ class InvocationInput(pydantic.BaseModel):
         return self
 
     @classmethod
-    def from_dataset_file_paths(cls, dataset_id: str, file_paths: list[str]) -> InvocationInput:
+    def from_dataset_file_paths(
+        cls,
+        dataset_id: str,
+        file_paths: list[str],
+        exclude_paths: typing.Optional[list[str]] = None,
+    ) -> InvocationInput:
         """Build an input that selects files in a dataset by path.
 
         Args:
             dataset_id: ID of the dataset to select files from.
             file_paths: Gitignore-style patterns for the files to select, relative to the dataset.
+            exclude_paths: Gitignore-style patterns for the files to leave out of those ``file_paths`` selects.
+                ``None`` or an empty list leaves out none.
         """
-        return cls(files=FileSelector(dataset_id=dataset_id, paths=file_paths))
+        return cls(files=FileSelector(dataset_id=dataset_id, paths=file_paths, exclude_paths=exclude_paths))
 
     @classmethod
     def from_session_id(cls, session_id: str) -> InvocationInput:
@@ -579,10 +632,11 @@ class InvocationRecord(pydantic.BaseModel):
     """
 
     upload_destination: typing.Optional[InvocationUploadDestination] = None
-    """Where Roboto uploads the files the action writes to its output directory.
+    """Where Roboto puts the files the action writes to its output directory: a dataset, the invocation's artifacts
+    (``UploadDestinationType.Artifacts``), or nowhere (``UploadDestinationType.NoneCollected``).
 
-    ``None`` if the invoker named no destination. Without one, Roboto uploads them to the dataset the inputs come
-    from, when they all come from one.
+    ``None`` on an older invocation whose invoker named no destination. Roboto uploaded its outputs to the dataset its
+    inputs come from, when they all come from one.
     """
 
     invocation_id: str

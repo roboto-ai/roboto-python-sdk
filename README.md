@@ -70,7 +70,7 @@ Then re-run `pip install roboto`.
 
 | Extra | Install | Enables |
 |---|---|---|
-| `analytics` | `pip install 'roboto[analytics]'` | Searching for similar signals (`roboto.analytics.find_similar_signals`) and reading topic data into pandas DataFrames (`Topic.get_data_as_df`, `MessagePath.get_data_as_df`). Adds `fsspec`, `numpy`, `orjson`, `pandas`, `pyarrow`, and `stumpy`. |
+| `analytics` | `pip install 'roboto[analytics]'` | Searching for similar signals (`roboto.analytics.find_similar_signals`) and reading topic data into pandas DataFrames (`Topic.get_data_as_df`, `MessagePath.get_data_as_df`). Adds `fsspec`, `jiter`, `numpy`, `pandas`, `pyarrow`, and `stumpy`. |
 | `ingestion` | `pip install 'roboto[ingestion]'` | Parsing and writing topic data as Parquet, e.g. when building ingestion actions. Adds `pandas` and `pyarrow`. |
 | `video` | `pip install 'roboto[video]'` | Extracting frames from video files (`roboto.experimental.video`). Adds `av`, `numpy`, and `pillow`. |
 

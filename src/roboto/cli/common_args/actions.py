@@ -221,14 +221,16 @@ def parse_compute_requirements(
 ) -> typing.Optional[actions.ComputeRequirements]:
     """Build the compute requirements that the ``--vcpu``, ``--memory`` and ``--storage`` options set.
 
-    Each value the options leave out comes from ``defaults``. ``--gpu`` is not read. When
-    :py:class:`~roboto.domain.actions.ComputeRequirements` rejects the values, prints the first validation error and
-    exits with status 1.
+    A ``--vcpu`` or ``--memory`` left out comes from ``defaults``, because ``ComputeRequirements`` validates the two as
+    a pair. Storage is set only when ``--storage`` is given, and otherwise left unset so that a request built from the
+    result does not state it: a stated storage runs an invocation on the container runner. ``--gpu`` is accepted and
+    ignored. When :py:class:`~roboto.domain.actions.ComputeRequirements` rejects the values, prints the first
+    validation error and exits with status 1.
 
     Args:
         args: Parsed command-line arguments, from a parser that ``add_compute_requirements_args`` added to.
-        defaults: Compute requirements to take each value left out from, such as an action's current ones. ``None``
-            uses the defaults of ``ComputeRequirements``.
+        defaults: Compute requirements to take a ``--vcpu`` or ``--memory`` left out from, such as an action's
+            current ones. ``None`` uses the defaults of ``ComputeRequirements``.
 
     Returns:
         The compute requirements, or ``None`` when none of the three options is given.
@@ -236,33 +238,27 @@ def parse_compute_requirements(
     if args.vcpu is None and args.memory is None and args.storage is None:
         return None
 
-    defaults = defaults if defaults else actions.ComputeRequirements()
+    defaults = defaults or actions.ComputeRequirements()
+    stated = {"vCPU": args.vcpu or defaults.vCPU, "memory": args.memory or defaults.memory}
+    if args.storage:
+        stated["storage"] = args.storage
 
     with pydantic_validation_handler("compute requirements"):
-        kwargs = {
-            key: value
-            for key, value in [
-                ("vCPU", args.vcpu if args.vcpu else defaults.vCPU),
-                ("memory", args.memory if args.memory else defaults.memory),
-                ("storage", args.storage if args.storage else defaults.storage),
-            ]
-            if value is not None
-        }
-        if not kwargs:
-            return None
-        return actions.ComputeRequirements.model_validate(kwargs)
+        return actions.ComputeRequirements.model_validate(stated)
 
 
 def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
     """Add the flags that set an action's compute requirements to ``parser``.
 
-    The flags are ``--vcpu``, ``--memory``, ``--storage`` and ``--gpu``. ``roboto actions create``,
-    ``roboto actions update`` and ``roboto actions invoke`` take them.
+    The flags are ``--vcpu``, ``--memory`` and ``--storage``, and ``--gpu``, which is deprecated, accepted and
+    ignored, so that scripts that pass it keep working. ``roboto actions create``, ``roboto actions update`` and
+    ``roboto actions invoke`` take them.
     """
     resource_requirements_group = parser.add_argument_group(
         "Resource requirements",
-        "Specify required compute resources. A new action that runs only a Python file gets the light runner's fixed "
-        "1 vCPU and 2 GiB unless these flags ask for more, which runs it on the container runner.",
+        "Specify required compute resources. An invocation of an action that runs only a Python file gets the light "
+        "runner's fixed 1 vCPU and 2 GiB unless the action or the invocation asks for more or for any storage, which "
+        "runs the invocation on the container runner.",
     )
     resource_requirements_group.add_argument(
         "--vcpu",
@@ -278,7 +274,7 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
         type=int,
         help=(
             "Memory (in MiB) to dedicate to action invocation. Defaults to 1024 (1 GiB). More than 2048 (2 GiB) runs "
-            "an action on the container runner. "
+            "the invocation on the container runner. "
             "Supported values range from 512 (0.5 GiB) to 122880 (120 GiB). "
             "Supported values are tied to selected vCPU resources. See documentation for more information."
         ),
@@ -289,7 +285,8 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         type=int,
         help=(
-            "Ephemeral storage (in GiB) to dedicate to action invocation, on the container runner only. Defaults to "
+            "Ephemeral storage (in GiB) to dedicate to action invocation; setting it runs the invocation on the "
+            "container runner. Defaults to "
             "21 GiB for an action that runs an image. Supported values range from 21 to 200, inclusive."
         ),
     )
@@ -299,10 +296,7 @@ def add_compute_requirements_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         default=False,
         action="store_true",
-        help=(
-            "This is a placeholder; it currently does nothing. "
-            "In the future, setting this option will invoke the action in a GPU-enabled compute environment."
-        ),
+        help="Deprecated and ignored: Roboto offers no GPU.",
     )
 
 
@@ -377,7 +371,7 @@ def add_container_parameters_args(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group(
         "Container parameters",
         "Specify parameters to pass to the action's Docker container at runtime. Creating or updating an action "
-        "with them needs --image, and runs it on the container runner.",
+        "with them needs --image, and runs every invocation on the container runner.",
     )
 
     group.add_argument(
@@ -451,13 +445,15 @@ def add_container_parameters_args(parser: argparse.ArgumentParser) -> None:
 def add_release_args(parser: argparse.ArgumentParser) -> None:
     """Add the flags that describe an action release beyond its image, compute and container settings to ``parser``.
 
-    The flags are ``--payload``, ``--grant``, ``--egress``, ``--requires-downloaded-inputs`` and
+    The flags are ``--payload``, ``--grant``, ``--egress``, ``--output``, ``--staged-inputs``,
+    its deprecated spelling ``--requires-downloaded-inputs``, ``--can-host-python-actions``, and
     ``--release-version``. ``roboto actions create`` and ``roboto actions update`` take them.
     """
     group = parser.add_argument_group(
         "Release",
-        "What the published release runs and may do. Roboto runs a release that ships only a Python file on the light "
-        "runner when it fits there, and every other release on the container runner.",
+        "What the published release runs and may do. Roboto runs each invocation of a release that ships only a "
+        "Python file on the light runner when the release and the invocation fit there, and every other invocation "
+        "on the container runner.",
     )
     group.add_argument(
         "--payload",
@@ -485,8 +481,48 @@ def add_release_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         choices=[posture.value for posture in actions.EgressPosture],
         help=(
-            "Whether runs may reach the public internet. A new action defaults to its runner's own default; an "
+            "Whether the action's code needs the public internet: ``open`` if it does, ``deny_all`` if it must not "
+            "reach it. An invocation cannot change it. A new action without an action.json defaults to ``deny_all``; "
+            "an update keeps the latest release's."
+        ),
+    )
+    group.add_argument(
+        "--output",
+        required=False,
+        choices=[channel.value for channel in actions.OutputChannel],
+        help=(
+            "Where every invocation collects the action's outputs. ``dataset`` uploads them into a dataset: the one "
+            "the invocation names as its upload destination, else the dataset it runs on, else the one dataset its "
+            "inputs name by ID. ``artifacts`` keeps them as artifacts of the invocation, and ``none`` collects "
+            "nothing. ``invocation_chooses`` lets each invocation name a dataset to upload into; an invocation that "
+            "names none uploads into the dataset it runs on, else the one dataset its inputs name by ID, else keeps "
+            "its outputs as artifacts. An invocation that uploads into a dataset runs on the container runner, so "
+            "``dataset`` runs every invocation there. A new action without an action.json defaults to "
+            "``invocation_chooses`` when it runs only an image, and to ``artifacts`` when it runs a Python file; an "
             "update keeps the latest release's."
+        ),
+    )
+    group.add_argument(
+        "--staged-inputs",
+        required=False,
+        choices=["true", "false"],
+        type=str.lower,
+        help=(
+            "Whether a run's input files are downloaded before it starts. ``true`` runs every invocation on the "
+            "container runner. A new action without an action.json defaults to ``false``. An update keeps the latest "
+            "release's, unless --image or --payload adds or removes the image, which resets it to ``false``."
+        ),
+    )
+    group.add_argument(
+        "--can-host-python-actions",
+        required=False,
+        choices=["true", "false"],
+        type=str.lower,
+        help=(
+            "Whether the release's image can run other actions' Python code, which needs python3 3.9 or later on its "
+            "PATH. With ``true``, Roboto offers the image to Python actions; the release must have an image. "
+            "``--image`` or ``--payload`` sets it to ``false`` unless this flag is given too, whatever action.json or "
+            "the version being updated says."
         ),
     )
     group.add_argument(
@@ -494,11 +530,7 @@ def add_release_args(parser: argparse.ArgumentParser) -> None:
         required=False,
         choices=["true", "false"],
         type=str.lower,
-        help=(
-            "Whether a run's input files are downloaded before it starts. ``true`` runs the release on the container "
-            "runner. A new action defaults to ``true`` on the container runner and ``false`` on the light runner; an "
-            "update keeps the latest release's."
-        ),
+        help="Deprecated spelling of ``--staged-inputs``.",
     )
     group.add_argument(
         "--release-version",

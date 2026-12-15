@@ -6,6 +6,7 @@
 
 import argparse
 
+from ....domain import actions
 from ...command import (
     KeyValuePairsAction,
     NonBlankString,
@@ -19,11 +20,11 @@ def add_input_specification_args(parser: argparse.ArgumentParser) -> None:
     each rendered as its own section of ``--help`` output:
 
     1. Selector-based input: ``--file-query``, ``--session-id``, ``--session-query``, ``--topic-query``
-    2. Dataset and file path input: ``--dataset``, ``--file-path``
+    2. Dataset and file path input: ``--dataset``, ``--file-path``, ``--exclude-paths``
 
-    A user may supply flags from one group or the other, not both, and ``--file-path`` requires ``--dataset``.
-    argparse enforces neither rule, so a command that adds these flags must also pass its parsed arguments
-    through ``validate_input_specification``.
+    A user may supply flags from one group or the other, not both, ``--file-path`` requires ``--dataset``, and
+    ``--exclude-paths`` requires ``--file-path``. argparse enforces none of these rules, so a command that adds these
+    flags must also pass its parsed arguments through ``validate_input_specification``.
     """
     selector_group = parser.add_argument_group(
         "Selector-Based Input",
@@ -94,6 +95,18 @@ def add_input_specification_args(parser: argparse.ArgumentParser) -> None:
         ),
     )
 
+    dataset_group.add_argument(
+        "--exclude-paths",
+        required=False,
+        type=NonBlankString,
+        nargs="+",
+        action="extend",
+        help=(
+            "One or more gitignore-style patterns for files to leave out of those --file-path selects. "
+            "Requires --file-path to be specified."
+        ),
+    )
+
 
 def add_parameter_args(parser: argparse.ArgumentParser) -> None:
     """Add the flags that set an action invocation's parameter values to ``parser``.
@@ -118,3 +131,22 @@ def add_parameter_args(parser: argparse.ArgumentParser) -> None:
             "Can be specified multiple times for multiple parameters."
         ),
     )
+
+
+OUTPUT_METAVAR = "{artifacts,none,DATASET_ID}"
+
+
+def upload_destination_from_output(arg: str) -> actions.InvocationUploadDestination:
+    """Read ``--output`` as an argparse ``type``: ``artifacts``, ``none``, or the ID of a dataset to upload into.
+
+    Any value other than exactly ``artifacts`` or ``none`` is a dataset ID, so ``--output ds_123``, which argparse
+    once read as shorthand for ``--output-dataset-id ds_123``, still names that dataset.
+
+    Raises:
+        argparse.ArgumentTypeError: The value is empty or consists only of whitespace.
+    """
+    if arg == actions.OutputChannel.Artifacts.value:
+        return actions.InvocationUploadDestination(destination_type=actions.UploadDestinationType.Artifacts)
+    if arg == actions.OutputChannel.NoneCollected.value:
+        return actions.InvocationUploadDestination(destination_type=actions.UploadDestinationType.NoneCollected)
+    return actions.InvocationUploadDestination.dataset(NonBlankString(arg))

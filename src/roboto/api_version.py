@@ -244,10 +244,47 @@ class RobotoApiVersion(StrEnum):
     that fit.
     """
 
+    v2026_12_02 = "2026-12-02"
+    """A version of an action states every launch requirement, a request to create one must state them, and Roboto
+    chooses the runner of each invocation.
+
+    :py:attr:`~roboto.domain.actions.ActionVersion.launch_requirements` always sets ``staged_inputs``, ``egress``,
+    ``requires_gpu`` and ``output``; a request that leaves ``staged_inputs`` unset gets ``false``. ``output`` can be
+    :py:attr:`~roboto.domain.actions.OutputChannel.InvocationChooses`: each invocation may send its outputs to a
+    dataset, keep them as artifacts or collect none, and one that states no destination uploads them into its data
+    source when that is a dataset, else into the one dataset its inputs name by ID, else keeps them as artifacts.
+    ``ActionVersion`` and :py:class:`~roboto.domain.actions.CreateReleaseRequest` drop ``requires_downloaded_inputs``,
+    ``egress`` and the default ``output``, and ``launch_requirements`` drops ``payload``. ``ActionVersion.runner`` is
+    replaced by :py:attr:`~roboto.domain.actions.ActionVersion.runners`, the runners an invocation of the version may
+    run on.
+
+    Clients on older API versions keep the earlier shape. They receive the version's ``staged_inputs`` and ``egress``
+    requirements as ``requires_downloaded_inputs`` and ``egress``, an ``invocation_chooses`` output as an output the
+    version does not state, ``runner`` as the runner an invocation with no settings of its own runs on, and ``output``
+    as artifacts under an ``artifacts`` requirement and as none otherwise.
+
+    A version they create may leave requirements unstated, and may state ``staged_inputs`` and ``egress`` as
+    ``requires_downloaded_inputs`` and ``egress``; a request that states one of them both ways, with different values,
+    is refused with HTTP 400. Roboto fills each requirement left unstated as it filled the versions that existed before
+    this API version:
+
+    - A new version that states no output requirement and sets a default output of artifacts gets the
+      :py:attr:`~roboto.domain.actions.OutputChannel.Artifacts` output requirement.
+    - A new version that states neither an output requirement nor a default output keeps the output requirement of the
+      action's latest version. A version without one to keep lets each invocation choose where its outputs go.
+    - A version that ships only a container image gets its inputs downloaded and internet access.
+    - A version that ships Python code gets internet access and downloaded inputs when only the container runner may
+      run it, and neither otherwise.
+
+    A default output they send is then dropped; one that names a dataset is refused with HTTP 400. The
+    ``can_host_python_actions`` of a version they create is the latest version's when the two name the same image by
+    the same reference, and ``false`` otherwise.
+    """
+
     @staticmethod
     def latest() -> RobotoApiVersion:
         """Return the newest API version this release of the SDK knows."""
-        return RobotoApiVersion.v2026_11_23
+        return RobotoApiVersion.v2026_12_02
 
     def is_latest(self) -> bool:
         """Return whether this version is the one ``latest`` returns."""

@@ -33,6 +33,7 @@ from .namespace import (
     EventNamespace,
     NamespaceSource,
     session_event_root,
+    session_root,
 )
 from .operations import (
     MAX_TRIGGER_NAME_LENGTH,
@@ -97,6 +98,7 @@ __all__ = [
     "ManagedByKind",
     "NamespaceSource",
     "session_event_root",
+    "session_root",
     "PlatformEventSample",
     "SampleNamespaceSource",
     "Schedule",

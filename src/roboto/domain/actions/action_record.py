@@ -200,7 +200,8 @@ class ComputeRequirements(pydantic.BaseModel):
     """
 
     gpu: typing.Literal[False] = False
-    """Whether to give the container a GPU. Only ``False`` is accepted."""
+    """Whether to give the container a GPU. Only ``False`` is accepted: Roboto offers no GPU, and a version of an action
+    states a GPU need as :py:attr:`~roboto.domain.actions.LaunchRequirements.requires_gpu`."""
 
     storage: int = pydantic.Field(default=21, validation_alias=pydantic.AliasChoices("storage_GiB", "storage_gib"))
     """Storage for the container, in GiB. Defaults to 21, the minimum.
@@ -252,12 +253,7 @@ class ComputeRequirements(pydantic.BaseModel):
         if not isinstance(other, ComputeRequirements):
             return NotImplemented
 
-        return (
-            self.vCPU == other.vCPU
-            and self.memory == other.memory
-            and self.gpu == other.gpu
-            and self.storage == other.storage
-        )
+        return self.vCPU == other.vCPU and self.memory == other.memory and self.storage == other.storage
 
     model_config = pydantic.ConfigDict(
         extra="ignore",

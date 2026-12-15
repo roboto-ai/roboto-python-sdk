@@ -163,8 +163,10 @@ class ScheduledTrigger:
             enabled: Whether the trigger invokes the action on its schedule once it is created.
             invocation_input: Query that selects each invocation's input data when the invocation runs. ``None``
                 selects none.
-            invocation_upload_destination: Where each invocation uploads its output files, which must be a dataset.
-                ``None`` sets none.
+            invocation_upload_destination: Where each invocation's output files go: a dataset, the invocation's
+                artifacts, or nowhere, as
+                :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination` describes. ``None`` names
+                none and leaves it to the version's output requirement.
             parameter_values: Values of the action's parameters, keyed by parameter name. ``None`` passes none.
             timeout: Maximum run time of each invocation, in minutes. ``None`` uses the action's own.
             caller_org_id: Organization to create the trigger in. Required when the caller belongs to more than one
@@ -181,9 +183,10 @@ class ScheduledTrigger:
             RobotoNotFoundException: The organization that owns the action has no action named ``action_name``.
             RobotoUnauthorizedException: The action belongs to another organization and is not published in Action
                 Hub, or the caller may not upload files to ``invocation_upload_destination``.
-            RobotoInvalidRequestException: ``invocation_upload_destination`` is not a dataset, or
-                ``container_parameter_overrides`` is set for an action that inherits its container from another
-                action.
+            RobotoInvalidRequestException: ``invocation_upload_destination`` is a dataset destination without a
+                dataset ID or is not one the action's version accepts; or it is ``None``, the version uploads into a
+                dataset, and ``invocation_input`` names no dataset by ID; or ``container_parameter_overrides`` is set
+                for an action that inherits its container from another action.
             RobotoConflictException: Another trigger in the organization has this name.
             RobotoLimitExceededException: ``timeout`` exceeds the organization's maximum action timeout.
 
@@ -570,8 +573,10 @@ class ScheduledTrigger:
             enabled: Whether the trigger invokes the action on its schedule.
             invocation_input: Query that selects each invocation's input data when the invocation runs. ``None``
                 clears it.
-            invocation_upload_destination: Where each invocation uploads its output files, which must be a dataset.
-                ``None`` clears it.
+            invocation_upload_destination: Where each invocation's output files go: a dataset, the invocation's
+                artifacts, or nowhere, as
+                :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination` describes. ``None`` clears
+                it, which leaves it to the version's output requirement.
             parameter_values: Values of the action's parameters, keyed by parameter name. ``None`` clears them.
             schedule: When the trigger invokes the action: a five-field cron expression evaluated in UTC, or a
                 ``TriggerSchedule``.
@@ -586,8 +591,10 @@ class ScheduledTrigger:
             RobotoNotFoundException: The organization that owns the action has no action with the trigger's action name.
             RobotoUnauthorizedException: The action belongs to another organization and is not published in Action
                 Hub, or the caller may not upload files to ``invocation_upload_destination``.
-            RobotoInvalidRequestException: ``invocation_upload_destination`` is not a dataset, or the action inherits
-                its container from another action and the trigger sets container parameter overrides.
+            RobotoInvalidRequestException: ``invocation_upload_destination`` is a dataset destination without a
+                dataset ID or is not one the action's version accepts; or the trigger names no upload destination, the
+                version uploads into a dataset, and the trigger's ``invocation_input`` names no dataset by ID; or the
+                action inherits its container from another action and the trigger sets container parameter overrides.
             RobotoLimitExceededException: The update enables the trigger and the organization is already at its limit
                 on enabled triggers, or ``timeout`` exceeds the organization's maximum action timeout.
         """

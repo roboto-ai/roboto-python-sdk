@@ -108,9 +108,13 @@ class Action:
             RobotoIllegalArgumentException: ``short_description`` is longer than 140 characters. Raised before any
                 request.
             RobotoConflictException: The organization already has an action with this name.
+            RobotoContradictoryActionVersionException: The release's own fields contradict one another, for example
+                ``can_host_python_actions`` is ``True`` and it ships no image.
             RobotoInvalidRequestException: The release is malformed or cannot run as declared.
             RobotoLimitExceededException: The organization has as many actions as its plan allows, or the release's
                 ``timeout_s_default`` is above the organization's limit.
+            RobotoNoRunnerMeetsLaunchRequirementsException: No runner Roboto offers can meet the release's launch
+                requirements.
             RobotoUnauthorizedException: The caller's credential holds fewer grants than the release states.
 
         Examples:
@@ -475,7 +479,11 @@ class Action:
         Raises:
             RobotoConflictException: ``release.version`` is not higher than every number this action has used, or
                 the release names only an image and the latest release already runs exactly the same content.
+            RobotoContradictoryActionVersionException: The release's own fields contradict one another, for example
+                ``can_host_python_actions`` is ``True`` and it ships no image.
             RobotoInvalidRequestException: The release is malformed or cannot run as declared.
+            RobotoNoRunnerMeetsLaunchRequirementsException: No runner Roboto offers can meet the release's launch
+                requirements.
             RobotoUnauthorizedException: The caller's credential holds fewer grants than the release states.
 
         Examples:
@@ -560,11 +568,15 @@ class Action:
             input_data: Gitignore-style patterns for the files in the ``data_source_id`` dataset to read, or an
                 :py:class:`~roboto.domain.actions.InvocationInput` that selects files, topics, or sessions. ``None``
                 or an empty list selects no inputs.
-            upload_destination: Dataset to upload the files the invocation writes to its output directory to.
-                ``None`` uploads them to the dataset the invocation's input files and topics come from when they all
-                come from one, and otherwise not at all.
+            upload_destination: Where the files the invocation writes to its output directory go: a dataset, the
+                invocation's artifacts, or nowhere. A version whose output requirement is
+                :py:attr:`~roboto.domain.actions.OutputChannel.InvocationChooses` accepts any of them; any other
+                version accepts only the destination its requirement names. ``None`` leaves it to the version's output
+                requirement, as :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination`
+                describes.
             compute_requirement_overrides: Compute requirements, such as vCPU and memory, that replace the action's
-                own. Fields left unset keep the action's values; ``None`` keeps them all.
+                own. Fields left unset keep the action's values; ``None`` keeps them all. Only vCPU, memory and
+                storage can be overridden; network access and GPU are set by the version of the action.
             container_parameter_overrides: Container parameters, such as the entry point and environment variables,
                 that replace the action's own. Fields left unset keep the action's values; ``None`` keeps them all.
             idempotency_id: ID that no other invocation may share, so retrying a request never runs the action
@@ -587,10 +599,16 @@ class Action:
                 Raised before any request.
             RobotoConflictException: Another invocation already has this ``idempotency_id``.
             RobotoInvalidRequestException: The action has no container image URI, ``parameter_values`` leaves out
-                a required parameter, ``upload_destination`` is not a dataset, or the ``data_source_id`` dataset
-                does not exist or has no files that match ``input_data``.
+                a required parameter, ``upload_destination`` is a dataset destination without a dataset ID or is not
+                one the version accepts, ``upload_destination`` is ``None`` for a version that uploads into a dataset
+                and the invocation names no single dataset (inputs chosen by name, or by a query that does more than
+                match file IDs, do not count), or the ``data_source_id`` dataset does not exist or has no files that
+                match ``input_data``.
             RobotoLimitExceededException: The compute requirements or ``timeout`` are above the organization's
                 limits, or the organization has used up its compute credits.
+            RobotoUnauthorizedException: The caller cannot upload files to the dataset the outputs go to, whether
+                ``upload_destination`` names it or the version chose it, or cannot read the files of a dataset that
+                the inputs name when Roboto looks among those datasets for the one the outputs go to.
 
         Examples:
             Ingest a dataset's ROS bag files with an action from the Action Hub, and wait for it to finish:
@@ -624,6 +642,24 @@ class Action:
             ... )
             >>> iv.wait_for_terminal_status()
             >>> print(iv.current_status)
+
+            Run a version that lets each invocation choose where its outputs go over a dataset, and keep the outputs
+            as artifacts of the invocation instead of uploading them into that dataset:
+
+            >>> from roboto import (
+            ...     Action,
+            ...     InvocationDataSourceType,
+            ...     InvocationSource,
+            ...     InvocationUploadDestination,
+            ...     UploadDestinationType,
+            ... )
+            >>> action = Action.from_name("summarize_logs")
+            >>> iv = action.invoke(
+            ...     invocation_source=InvocationSource.Manual,
+            ...     data_source_id="ds_12345",
+            ...     data_source_type=InvocationDataSourceType.Dataset,
+            ...     upload_destination=InvocationUploadDestination(destination_type=UploadDestinationType.Artifacts),
+            ... )
         """
 
         resolved_input_data: typing.Optional[InvocationInput] = None
@@ -779,8 +815,12 @@ class Action:
                 given without ``release``. Raised before any request.
             RobotoConflictException: ``release.version`` is not higher than every number this action has used, or
                 ``release`` names only an image and the latest release already runs exactly the same content.
+            RobotoContradictoryActionVersionException: ``release``'s own fields contradict one another, for example
+                ``can_host_python_actions`` is ``True`` and it ships no image.
             RobotoInvalidRequestException: ``release`` is malformed or cannot run as declared, or ``labels``
                 includes ``"latest"``.
+            RobotoNoRunnerMeetsLaunchRequirementsException: No runner Roboto offers can meet ``release``'s launch
+                requirements.
             RobotoUnauthorizedException: The caller's credential holds fewer grants than ``release`` states.
 
         Examples:

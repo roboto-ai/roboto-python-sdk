@@ -71,6 +71,20 @@ An action target's ``required_inputs`` and ``additional_inputs`` patterns match 
 set them only when every event it fires for exposes this root.
 """
 
+DEVICE_ROOT = "device"
+"""Root of the fields that read the devices of the file, dataset or session an event is about or happened within.
+
+An event about a file reads the file's own device, not its dataset's. A session can have several devices, and a file or
+dataset at most one, so this root is one of the ``MEMBER_ROOTS``.
+"""
+
+MEMBER_ROOTS = frozenset({DEVICE_ROOT})
+"""Roots that may hold several records, or none, for one event, such as the devices of a session.
+
+A condition that names such a root holds when one of its records makes the whole condition true, and does not hold
+when the root has no record. A target's template placeholders may not name it.
+"""
+
 
 def _subject_id(event: PlatformEvent, field: str) -> str:
     """Return one identifier from the event's payload, the only input a projection has.
@@ -129,8 +143,8 @@ class PlatformEventDescriptor:
 
     Raises:
         ValueError: ``default_root`` is not in ``exposed_roots``, ``once_per_projections`` has no entry for
-            :py:attr:`~roboto.domain.platform_events.OncePer.Occurrence`, or ``exposed_roots`` includes a root in
-            ``RESERVED_ROOTS``.
+            :py:attr:`~roboto.domain.platform_events.OncePer.Occurrence`, ``exposed_roots`` includes a root in
+            ``RESERVED_ROOTS``, or ``default_root`` is in ``MEMBER_ROOTS``.
     """
 
     event_type: PlatformEventType
@@ -187,7 +201,17 @@ class PlatformEventDescriptor:
                 f"Descriptor for {self.event_type.value!r} exposes {sorted(claimed)}, which the evaluation "
                 f"namespace serves itself; an entity root cannot share a reserved name."
             )
+        if self.default_root in MEMBER_ROOTS:
+            raise ValueError(
+                f"Descriptor for {self.event_type.value!r}: default root {self.default_root!r} may hold several "
+                f"records for one event, so it cannot be the default root."
+            )
         object.__setattr__(self, "once_per_projections", types.MappingProxyType(dict(self.once_per_projections)))
+
+    @property
+    def member_roots(self) -> frozenset[str]:
+        """The ``MEMBER_ROOTS`` this event type exposes, such as ``device``."""
+        return self.exposed_roots & MEMBER_ROOTS
 
     @property
     def supported_once_per(self) -> frozenset[OncePer]:
@@ -318,7 +342,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.FileUploaded,
             payload_model=FileUploadedPayload,
-            exposed_roots=frozenset({"file", "dataset"}),
+            exposed_roots=frozenset({"file", "dataset", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -330,7 +354,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.UploadCompleted,
             payload_model=UploadCompletedPayload,
-            exposed_roots=frozenset({"dataset", "upload"}),
+            exposed_roots=frozenset({"dataset", "upload", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -341,7 +365,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.FileIngested,
             payload_model=FileIngestedPayload,
-            exposed_roots=frozenset({"file", "dataset"}),
+            exposed_roots=frozenset({"file", "dataset", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -353,7 +377,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.FileMetadataUpdated,
             payload_model=FileMetadataUpdatedPayload,
-            exposed_roots=frozenset({"file", "dataset", "changed", "tag"}),
+            exposed_roots=frozenset({"file", "dataset", "changed", "tag", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -365,7 +389,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.DatasetMetadataUpdated,
             payload_model=DatasetMetadataUpdatedPayload,
-            exposed_roots=frozenset({"dataset", "changed", "tag"}),
+            exposed_roots=frozenset({"dataset", "changed", "tag", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -376,7 +400,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.DatasetCreated,
             payload_model=DatasetCreatedPayload,
-            exposed_roots=frozenset({"dataset"}),
+            exposed_roots=frozenset({"dataset", DEVICE_ROOT}),
             default_root="dataset",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -387,7 +411,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.DatasetTagAdded,
             payload_model=DatasetTagAddedPayload,
-            exposed_roots=frozenset({"dataset", "tag"}),
+            exposed_roots=frozenset({"dataset", "tag", DEVICE_ROOT}),
             default_root="dataset",
             # Tags are added to a dataset many times over its life. Once per dataset would
             # fire on the first addition and drop every later one.
@@ -421,7 +445,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.SessionIngested,
             payload_model=SessionIngestedPayload,
-            exposed_roots=frozenset({"session"}),
+            exposed_roots=frozenset({"session", DEVICE_ROOT}),
             default_root="session",
             # Each time a session's changed files are all ingested again is a new event, with a
             # higher ingestion_number, so a trigger fires again.
@@ -444,7 +468,7 @@ DEFAULT_PLATFORM_EVENT_CATALOG = PlatformEventCatalog(
         PlatformEventDescriptor(
             event_type=PlatformEventType.SessionEventCreated,
             payload_model=SessionEventCreatedPayload,
-            exposed_roots=frozenset({"event", "session"}),
+            exposed_roots=frozenset({"event", "session", DEVICE_ROOT}),
             default_root="event",
             once_per_projections={
                 OncePer.Occurrence: _event_id,
@@ -482,12 +506,13 @@ def event_catalog_manifest(catalog: PlatformEventCatalog = DEFAULT_PLATFORM_EVEN
         catalog: Catalog to summarize. Defaults to ``DEFAULT_PLATFORM_EVENT_CATALOG``.
 
     Returns:
-        Dictionary that maps each event type to its ``roots``, ``default_root``, supported ``once_per`` values,
-        ``subject_type``, and whether a trigger may subscribe to it (``subscribable``).
+        Dictionary that maps each event type to its ``roots``, the ``member_roots`` among them, ``default_root``,
+        supported ``once_per`` values, ``subject_type``, and whether a trigger may subscribe to it (``subscribable``).
     """
     return {
         descriptor.event_type.value: {
             "roots": sorted(descriptor.exposed_roots),
+            "member_roots": sorted(descriptor.member_roots),
             "default_root": descriptor.default_root,
             "once_per": sorted(member.value for member in descriptor.supported_once_per),
             "subject_type": descriptor.subject_type.value,
@@ -500,6 +525,8 @@ def event_catalog_manifest(catalog: PlatformEventCatalog = DEFAULT_PLATFORM_EVEN
 __all__ = [
     "DATASET_ROOT",
     "DEFAULT_PLATFORM_EVENT_CATALOG",
+    "DEVICE_ROOT",
+    "MEMBER_ROOTS",
     "ENVELOPE_ROOT",
     "OncePerProjection",
     "PlatformEventCatalog",

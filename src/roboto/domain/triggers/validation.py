@@ -12,6 +12,7 @@ from ...uri import RobotoUriType
 from ..platform_events import (
     DATASET_ROOT,
     DEFAULT_PLATFORM_EVENT_CATALOG,
+    MEMBER_ROOTS,
     RESERVED_ROOTS,
     OncePer,
     PlatformEventCatalog,
@@ -63,6 +64,8 @@ class TriggerValidator:
       event's file is the action's input and must match one of them.
     - Every ``{{<name>}}`` placeholder in an ``invocation_input`` query sits inside a quoted value.
     - Every placeholder in a target names a root that every subscribed event exposes, or ``envelope`` or ``trigger``.
+    - No placeholder in a target names a root that may hold several records for an event, such as ``device``: a
+      session can have several devices, so ``{{device.device_id}}`` has no single value.
 
     A schedule fires for one platform event type,
     :py:attr:`~roboto.domain.platform_events.PlatformEventType.ScheduleFired`, so the same checks apply to it with
@@ -278,14 +281,14 @@ class TriggerValidator:
                             'dataset_id = "{{dataset.dataset_id}}". A comment does not count as one.'
                         )
 
-            allowed_roots = shared_roots | RESERVED_ROOTS
+            allowed_roots = (shared_roots - MEMBER_ROOTS) | RESERVED_ROOTS
             for placeholder in sorted(target.referenced_placeholders()):
                 root = placeholder.split(".", 1)[0]
                 if root not in allowed_roots:
                     raise ValueError(
                         f"Target {target.target_id!r} references placeholder {{{{{placeholder}}}}}, whose "
-                        f"root {root!r} is not exposed by every event the trigger fires for; available roots: "
-                        f"{sorted(allowed_roots)}."
+                        f"root {root!r} is not exposed to target templates by every event the trigger fires for; "
+                        f"available roots: {sorted(allowed_roots)}."
                     )
 
 

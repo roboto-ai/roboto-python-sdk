@@ -19,6 +19,7 @@ from ...query import (
 )
 from ..platform_events import (
     DEFAULT_PLATFORM_EVENT_CATALOG,
+    MEMBER_ROOTS,
     RESERVED_ROOTS,
 )
 from .namespace import EventNamespace
@@ -97,10 +98,19 @@ class ConditionMatcher:
     - Its field starts with ``topic.`` or ``msgpath.``. No platform event exposes topics or message paths.
     - The event has no record for its root, such as when the resource was deleted before the condition ran. So the
       :py:class:`~roboto.query.Comparator` members ``NotExists`` and ``IsNull`` do not match a deleted resource, though
-      a :py:attr:`~roboto.query.ConditionOperator.Not` group over such a leaf does.
+      a :py:attr:`~roboto.query.ConditionOperator.Not` group over such a leaf does, unless the root is a member root,
+      described below.
 
     Under ``Equals``, ``NotEquals`` and the four ordering comparators, two zoned ISO-8601 timestamps compare as instants
     rather than as text, so ``2026-09-16T15:00:00Z`` equals ``2026-09-16T15:00:00+00:00``.
+
+    A member root, such as ``device``, may hold several records for one event, or none. A condition that names a member
+    root holds when one of its records makes the whole condition true, with every leaf on that root reading the same
+    record: ``device.device_type_id = "dt_rover" AND device.custom_fields.site = "Boston"`` needs one device that is
+    both. When the root has no record, the condition does not hold, even when its leaf on that root sits in a ``Not``
+    group, uses ``NotEquals``, or is one side of an ``Or`` whose other side holds. A ``Not`` over a ``device.`` leaf
+    therefore means "a device that is not ...". A leaf on any other root, such as ``session.``, reads that root's one
+    record whichever device is being tried. A member root's records are loaded only when the condition names that root.
 
     Args:
         namespace: Namespace of the platform event to evaluate the condition against.
@@ -120,16 +130,26 @@ class ConditionMatcher:
         """
         if condition is None:
             return True
-        return self.__visit(condition)
+        named = {
+            root
+            for leaf in iter_leaf_conditions(condition)
+            if (root := explicit_root(leaf)) is not None and root in MEMBER_ROOTS
+        }
+        if not named:
+            return self.__visit(condition, bound={})
+        # ponytail: a condition may name one member root, which is enough while device is the only one. Allowing two
+        # means trying every combination of one record from each.
+        (root,) = named
+        return any(self.__visit(condition, bound={root: member}) for member in self.__namespace.members(root))
 
-    def __visit(self, condition: ConditionType) -> bool:
+    def __visit(self, condition: ConditionType, bound: dict[str, typing.Mapping[str, typing.Any]]) -> bool:
         if isinstance(condition, Condition):
-            return self.__visit_leaf(condition)
+            return self.__visit_leaf(condition, bound)
         if isinstance(condition, ConditionGroup):
-            return bool(condition.matches(lambda inner: self.__visit(inner)))
+            return bool(condition.matches(lambda inner: self.__visit(inner, bound)))
         raise ValueError(f"Unknown condition type: {type(condition)}")
 
-    def __visit_leaf(self, condition: Condition) -> bool:
+    def __visit_leaf(self, condition: Condition, bound: dict[str, typing.Mapping[str, typing.Any]]) -> bool:
         # No platform event exposes a topic or message path, so these leaves are false without asking the namespace
         # for a record.
         if condition.targets_topic() or condition.targets_message_path():
@@ -138,7 +158,7 @@ class ConditionMatcher:
         wrap_under_root = root is not None and root in UNSTRIPPED_ROOTS
         if root is None:
             root = self.__default_root
-        record = self.__namespace.record(root)
+        record = bound[root] if root in bound else self.__namespace.record(root)
         if record is None:
             return False
         # The field parser strips dataset. and file. from the lookup path but keeps any other root, such as changed.,

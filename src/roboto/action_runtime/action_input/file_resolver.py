@@ -77,13 +77,14 @@ class InputFileResolver:
         Files come back with those ``paths`` match first, then those ``query`` matches, then those named by ``ids``,
         then those named by ``names``. A file that more than one of these fields matches appears once for each.
 
-        - ``paths`` select files from the dataset ``dataset_id`` names, leaving out files beneath a top-level
-          directory whose name starts with a dot. Without ``dataset_id``, ``paths`` select nothing.
+        - ``paths`` select files from the dataset ``dataset_id`` names, leaving out files that match a pattern in
+          ``exclude_paths`` and files beneath a top-level directory whose name starts with a dot. Without
+          ``dataset_id``, ``paths`` select nothing.
         - A name in ``names`` matches a file whose whole path, not only its name, equals it: ``"drive1.mcap"``
           matches ``drive1.mcap`` at the top of a dataset but not ``logs/drive1.mcap``. A ``%`` or ``_`` in a name
           matches as a wildcard.
-        - ``dataset_id`` narrows only ``paths``. When ``query``, ``ids`` or ``names`` is also set, a warning is
-          logged that it does not narrow them.
+        - ``dataset_id`` and ``exclude_paths`` narrow only ``paths``. When ``query``, ``ids`` or ``names`` is also
+          set, a warning is logged that ``dataset_id`` does not narrow them.
 
         Args:
             selector: Selector of the files to fetch.
@@ -102,7 +103,9 @@ class InputFileResolver:
                 selector.dataset_id,
             )
 
-            files.extend(self._resolve_from_dataset_file_paths(selector.dataset_id, selector.paths))
+            files.extend(
+                self._resolve_from_dataset_file_paths(selector.dataset_id, selector.paths, selector.exclude_paths or [])
+            )
 
         if selector.query:
             log.info(f"Looking up files using RoboQL query: {selector.query}")
@@ -121,15 +124,18 @@ class InputFileResolver:
 
         return files
 
-    def _resolve_from_dataset_file_paths(self, dataset_id: str, paths: list[str]) -> list[File]:
+    def _resolve_from_dataset_file_paths(
+        self, dataset_id: str, paths: list[str], exclude_paths: list[str]
+    ) -> list[File]:
         dataset = Dataset.from_id(dataset_id=dataset_id, roboto_client=self.roboto_client)
 
         return list(
             dataset.list_files(
                 include_patterns=paths,
                 # Leave out files beneath a top-level dot-named directory, such as ".cache/run.bag". A dot-named
-                # file, or a dot-named directory below the top level, is still listed.
-                exclude_patterns=[".*/**/*"],
+                # file, or a dot-named directory below the top level, is still listed. Roboto leaves out the same
+                # files, by this pattern and the selector's ``exclude_paths``, when an invocation is submitted.
+                exclude_patterns=[".*/**/*", *exclude_paths],
             )
         )
 

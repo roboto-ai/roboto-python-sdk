@@ -2,7 +2,11 @@
   "file.uploaded": {
     "roots": [
       "dataset",
+      "device",
       "file"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -16,7 +20,11 @@
   "dataset.upload_completed": {
     "roots": [
       "dataset",
+      "device",
       "upload"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -29,7 +37,11 @@
   "file.ingested": {
     "roots": [
       "dataset",
+      "device",
       "file"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -44,8 +56,12 @@
     "roots": [
       "changed",
       "dataset",
+      "device",
       "file",
       "tag"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -60,7 +76,11 @@
     "roots": [
       "changed",
       "dataset",
+      "device",
       "tag"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -72,7 +92,11 @@
   },
   "dataset.created": {
     "roots": [
-      "dataset"
+      "dataset",
+      "device"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -85,7 +109,11 @@
   "dataset.tag_added": {
     "roots": [
       "dataset",
+      "device",
       "tag"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "dataset",
     "once_per": [
@@ -99,6 +127,7 @@
       "action",
       "invocation"
     ],
+    "member_roots": [],
     "default_root": "invocation",
     "once_per": [
       "invocation",
@@ -112,6 +141,7 @@
       "action",
       "invocation"
     ],
+    "member_roots": [],
     "default_root": "invocation",
     "once_per": [
       "invocation",
@@ -122,7 +152,11 @@
   },
   "session.ingested": {
     "roots": [
+      "device",
       "session"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "session",
     "once_per": [
@@ -135,6 +169,7 @@
     "roots": [
       "event"
     ],
+    "member_roots": [],
     "default_root": "event",
     "once_per": [
       "event",
@@ -145,8 +180,12 @@
   },
   "session_event.created": {
     "roots": [
+      "device",
       "event",
       "session"
+    ],
+    "member_roots": [
+      "device"
     ],
     "default_root": "event",
     "once_per": [
@@ -160,6 +199,7 @@
     "roots": [
       "schedule"
     ],
+    "member_roots": [],
     "default_root": "schedule",
     "once_per": [
       "occurrence"

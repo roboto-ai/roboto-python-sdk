@@ -33,6 +33,7 @@
 //     "httpx>=0.27",
 //     "ipython~=8.28",
 //     "jinja2~=3.1.2",
+//     "jiter>=0.17",
 //     "jupyter~=1.1",
 //     "markdown~=3.5",
 //     "markupsafe>=2.1",
@@ -43,7 +44,6 @@
 //     "mypy_boto3_cloudwatch~=1.42",
 //     "nanoid~=2.0",
 //     "numpy>=1.19",
-//     "orjson>=3.11",
 //     "packaging~=24.0",
 //     "pandas-stubs>=2.0",
 //     "pandas[output-formatting]>=2.0",
@@ -3385,6 +3385,74 @@
           "artifacts": [
             {
               "algorithm": "sha256",
+              "hash": "8b9d75a51df8f3b6fa7e25a0c0d7c4735e9d2196d6441e5a7c5b4ef1b76cd8bd",
+              "url": "https://files.pythonhosted.org/packages/f5/50/127a653d5292c6d9e6ec993c3948e3b9f3d0fbc6af91094dbab175ee8d3e/jiter-0.19.0-cp313-cp313-musllinux_1_1_x86_64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "bcf434316c96f58b4623500c01498506cc1d3fb689e948158a5955dc245202a4",
+              "url": "https://files.pythonhosted.org/packages/02/a9/ee7f3f2ceacb6e4593cfe9d9b7eff3b2b404efe2e05e152070a50abe42a9/jiter-0.19.0-cp313-cp313-musllinux_1_1_aarch64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "fc13db05062df81357bdb926fc6b1014ce8ebef511a0fe7520b818f43b74fe5b",
+              "url": "https://files.pythonhosted.org/packages/1f/b3/11a1d37dcdca6edc003ac6f2512c1dd37b0f0c2dbf7c988e5213e1b29d19/jiter-0.19.0-cp313-cp313-manylinux2014_s390x.manylinux_2_17_s390x.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "3b27d6bec319dc17cdced13e495f90ce066676ca296fc56f2dd2128f6a7599ed",
+              "url": "https://files.pythonhosted.org/packages/30/f1/75de49da39833a8be13b47468b99876c1f4a96b301c6a3fa3ad6a7d87e7d/jiter-0.19.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "ba3064f8be276d7cfb83c2fb85c858be533da2c2f80f9b048c3781b45a57a195",
+              "url": "https://files.pythonhosted.org/packages/67/de/8dfd06a2153d8ab6a83a8ca8f8ae3ff860ce2fe324ee6a5d05294b621c2a/jiter-0.19.0.tar.gz"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "541669df0273fafdc506e89d7750afd528b6094586f87c01291c62f3273575ed",
+              "url": "https://files.pythonhosted.org/packages/6a/95/6ceb994aae2511e94da56a3def4795e0b797357af252c824bdfdaae70323/jiter-0.19.0-cp313-cp313-manylinux_2_31_riscv64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "9ea284d5a9391fa7b6bec676569a91463325298532887d3b324b27d541f6ffc1",
+              "url": "https://files.pythonhosted.org/packages/72/31/826662abf9197a96ac347f4f7456bca96e751de71ad8983de1ae06f210ef/jiter-0.19.0-cp313-cp313-macosx_11_0_arm64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "345f9f5dc1496a17b83cbbe7c351f94ddcd77b853518b0382b82702652353c9e",
+              "url": "https://files.pythonhosted.org/packages/76/c2/a4e62a7af0cd7f17423593437b721f4035b025b1d4ac0f2b996ed6d059c4/jiter-0.19.0-cp313-cp313-manylinux1_i686.manylinux_2_5_i686.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "d056e8cf0ad1c4676ae559311d4a90b2613ca415452f5072bee62ee7424a094a",
+              "url": "https://files.pythonhosted.org/packages/aa/60/edd90b139888ec1f40ff1d37b5d446447164806dc607706b933172277ab3/jiter-0.19.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "ee63ba51f837d5a4bc2d79f6255ef0e754922519b172099fe4b9e8b1a6c85513",
+              "url": "https://files.pythonhosted.org/packages/c4/b0/9af5c95d02e75ec5ee2c45ab37a7ead761cfbf1807b6b568944baa371699/jiter-0.19.0-cp313-cp313-macosx_10_12_x86_64.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "62fda39be2cd67deca433e8ff9b125b285a592c5b5a439a5e80ba18337a73d2a",
+              "url": "https://files.pythonhosted.org/packages/cf/d1/5a5a8684097942c24854f4308b36cf630ed573a94b06305dc146c74e0bb7/jiter-0.19.0-cp313-cp313-manylinux2014_armv7l.manylinux_2_17_armv7l.whl"
+            },
+            {
+              "algorithm": "sha256",
+              "hash": "a09edc861155f4df705a382e0d241e0ba4bf504a1438a6cd3a94e8d3fe2cf37d",
+              "url": "https://files.pythonhosted.org/packages/fc/94/f4466e2ada992e82f4967021953121039998b8e4ad83ebfb2b6e2c2a401c/jiter-0.19.0-cp313-cp313-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl"
+            }
+          ],
+          "project_name": "jiter",
+          "requires_dists": [],
+          "requires_python": ">=3.11",
+          "version": "0.19.0"
+        },
+        {
+          "artifacts": [
+            {
+              "algorithm": "sha256",
               "hash": "a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64",
               "url": "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl"
             },
@@ -5186,59 +5254,6 @@
           ],
           "requires_python": ">=3.10",
           "version": "1.45.2"
-        },
-        {
-          "artifacts": [
-            {
-              "algorithm": "sha256",
-              "hash": "3ef75ed7e81dae34a3649f82df52cd85f9ac839a7d6ec78ab355b33b3b27ef7f",
-              "url": "https://files.pythonhosted.org/packages/9f/52/d73fa44f88d53e02d10de1cf77c16ed13204ff5bca47e1692da6b406619c/orjson-3.13.0-cp313-cp313-musllinux_1_2_x86_64.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "ded33b972cffdaf4ca0ac917338ab61d2bb10d68987dbcae641c313fbfdbf499",
-              "url": "https://files.pythonhosted.org/packages/1f/19/725d23160b2471a3f27026c55bb79af34687652d8be8f5f583cee5dcd42f/orjson-3.13.0-cp313-cp313-macosx_15_0_arm64.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040",
-              "url": "https://files.pythonhosted.org/packages/45/46/f8d83189ff5b7b2ff225a58c5908618cc4e86afe09e65d17a30ac68c9da4/orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "9825b954155b345c4759f24e5f8d652b9aec2261bb5d4e1abe06bba0a1200535",
-              "url": "https://files.pythonhosted.org/packages/67/78/fda6117c69a43e470b1e9dff38dd8c5f0bc6fd8a47e4d4561ab023039335/orjson-3.13.0-cp313-cp313-manylinux2014_i686.manylinux_2_17_i686.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "b081f0e7b600ff24513dec4ca75507fa05e904607847e386e8310d5b7b96b6c7",
-              "url": "https://files.pythonhosted.org/packages/6d/31/d0cfebd456defb234414795ae7599696bf124843dfe077d0c9ece0c93554/orjson-3.13.0-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "64e8f345048d988c8b68d3882e5d41028fca1219a9939b32e4a77be34c8ae8e3",
-              "url": "https://files.pythonhosted.org/packages/a9/56/f8ad2546150168858c16915c452b00eecb79597597524d1ad6ae14ad4eab/orjson-3.13.0-cp313-cp313-macosx_10_15_x86_64.macosx_11_0_arm64.macosx_10_15_universal2.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "45e34deb3437509f4ec9888dd9ee5dc426cfe21be10f1eb4ea3a9e4d33034f9e",
-              "url": "https://files.pythonhosted.org/packages/ac/08/e5d81a00b22c73dfcb60d80da3bd92d5a7684346593536565f184dbae3c9/orjson-3.13.0-cp313-cp313-manylinux2014_armv7l.manylinux_2_17_armv7l.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "e9b61676116f755126b90e740a9cff36b91562f47ec330056cc88cc3b9f02f4b",
-              "url": "https://files.pythonhosted.org/packages/e6/6a/d6344c305003ea826b3fa0482645a897a3cd6d477ed74e1fe15d3322cb23/orjson-3.13.0-cp313-cp313-musllinux_1_2_aarch64.whl"
-            },
-            {
-              "algorithm": "sha256",
-              "hash": "d1de5eb04485110c5da4c657e49168995d55e076b1ce60f1a042e254f4186c4f",
-              "url": "https://files.pythonhosted.org/packages/f2/72/380b97dc45bd162d23afe5194721ef678d9eac7cfaa549fe2873f7f0a518/orjson-3.13.0.tar.gz"
-            }
-          ],
-          "project_name": "orjson",
-          "requires_dists": [],
-          "requires_python": ">=3.10",
-          "version": "3.13.0"
         },
         {
           "artifacts": [
@@ -9190,6 +9205,7 @@
     "httpx>=0.27",
     "ipython~=8.28",
     "jinja2~=3.1.2",
+    "jiter>=0.17",
     "jupyter~=1.1",
     "markdown~=3.5",
     "markupsafe>=2.1",
@@ -9200,7 +9216,6 @@
     "mypy_boto3_cloudwatch~=1.42",
     "nanoid~=2.0",
     "numpy>=1.19",
-    "orjson>=3.11",
     "packaging~=24.0",
     "pandas-stubs>=2.0",
     "pandas[output-formatting]>=2.0",

@@ -100,10 +100,18 @@ class ActionInvocationSpec(pydantic.BaseModel):
     """Maximum time the invocation may run, in minutes. ``None`` uses the action's own."""
 
     upload_destination: typing.Optional[InvocationUploadDestination] = None
-    """Where Roboto uploads the files the invocation writes to its output directory.
+    """Where the files the invocation writes to its output directory go: a dataset, the invocation's artifacts
+    (``UploadDestinationType.Artifacts``), or nowhere (``UploadDestinationType.NoneCollected``). Which of these the
+    version of the action accepts depends on its output requirement, as
+    :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination` describes.
 
-    ``None`` uploads them to the dataset the platform event names. On an event that names no dataset, ``None``
-    uploads them to the dataset the inputs come from when they all come from one, and otherwise not at all.
+    ``None`` leaves it to the version's output requirement. A version that uploads into a dataset then uploads into
+    the dataset that the platform event names or, on an event that names no dataset, into the one dataset that
+    ``invocation_input`` names by ``dataset_id`` or by the IDs of the files, topics and sessions it selects.
+    Creating a trigger, or enabling one or changing its events or targets, raises ``RobotoInvalidRequestException``
+    when the version is certain to refuse the target's invocations for where their outputs go: the target names an
+    upload destination that the version does not accept, or the version uploads into a dataset and neither the
+    events nor ``invocation_input`` can name one.
     """
 
     def referenced_placeholders(self) -> set[str]:

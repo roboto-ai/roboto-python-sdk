@@ -38,8 +38,8 @@ requires-python = ">=3.10,<4"
 [project.optional-dependencies]
 analytics = [
     "fsspec[http]>=2025.5.1",
+    "jiter>=0.17",
     "numpy>=1.19",
-    "orjson>=3.11",
     "pandas>=2.0",
     "pyarrow>=20.0.0",
     "stumpy>=1.13",

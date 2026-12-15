@@ -9,27 +9,28 @@ from __future__ import annotations
 import base64
 import datetime
 import typing
+import warnings
 
 import pydantic
 
 from ...compat import StrEnum
 from .action_record import ActionParameter, ContainerParameters
-from .launch_requirements import EgressPosture, LaunchRequirements
+from .launch_requirements import EgressPosture, LaunchRequirements, OutputChannel
 
 DEFAULT_RELEASE_GRANTS: tuple[str, ...] = ("*:read",)
 """The grants a release states when its author names none: its runs may read, and change nothing."""
 
 
 class Runner(StrEnum):
-    """The runner a release's runs execute on. Roboto chooses it when the release is published."""
+    """A runner an invocation of an action can execute on. Roboto chooses one for each invocation."""
 
     Light = "light"
-    """The light runner: a lightweight virtual machine that runs the release's Python code in Roboto's Python
+    """The light runner: a lightweight virtual machine that runs the version's Python code in Roboto's Python
     environment."""
 
     Container = "container"
-    """The container runner: a container started from the release's image, or from Roboto's Python image for a
-    release that ships only Python code."""
+    """The container runner: a container started from the version's image, or from Roboto's Python image for a
+    version that ships only Python code."""
 
 
 class Arch(StrEnum):
@@ -39,20 +40,13 @@ class Arch(StrEnum):
     X86_64 = "x86_64"
 
 
-class GpuSpec(pydantic.BaseModel):
-    """A GPU request. Only runners that can attach a GPU accept one."""
-
-    count: int = 1
-    """How many GPUs."""
-
-    kind: str
-    """The GPU model, for example ``"l4"``."""
-
-
 class ComputeShape(pydantic.BaseModel):
-    """The resources each run of a release gets by default.
+    """The resources each invocation of a version of an action gets by default.
 
-    Roboto rounds a shape up to the nearest one the release's runner offers, or refuses it.
+    Roboto rounds a shape up to the nearest one the invocation's runner offers, or refuses it.
+
+    Constructing a shape that sets ``gpu`` raises ``pydantic.ValidationError``: Roboto offers no GPU, and a version
+    states a GPU need as :py:attr:`~roboto.domain.actions.LaunchRequirements.requires_gpu`.
     """
 
     memory_mib: int = pydantic.Field(gt=0)
@@ -68,44 +62,67 @@ class ComputeShape(pydantic.BaseModel):
     arch: typing.Optional[Arch] = None
     """CPU architecture. Unset means the runner's native one."""
 
-    gpu: typing.Optional[GpuSpec] = None
-    """A GPU, on runners that offer one."""
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _names_no_gpu(cls, data: typing.Any) -> typing.Any:
+        if isinstance(data, dict) and data.get("gpu") is not None:
+            raise ValueError(_GPU_IN_SHAPE)
+        return data
 
 
-class _OutputTargetBase(pydantic.BaseModel):
-    """Base of ``DatasetOutputTarget`` and ``ArtifactOutputTarget``. It counts ``kind`` as set, so a request body that
-    holds only the fields its caller set still says which of the two it carries."""
-
-    def model_post_init(self, context: typing.Any, /) -> None:
-        self.model_fields_set.add("kind")
-
-
-class DatasetOutputTarget(_OutputTargetBase):
-    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` into a dataset. Only the container runner collects into a dataset."""
-
-    kind: typing.Literal["dataset"] = "dataset"
-
-    dataset_id: str
-    """The dataset outputs are uploaded to."""
+CONTAINER_RUNNER_SIZES: tuple[tuple[float, tuple[int, ...]], ...] = (
+    (0.25, (512, 1024, 2048)),
+    (0.5, tuple(range(1024, 5 * 1024, 1024))),
+    (1, tuple(range(2 * 1024, 9 * 1024, 1024))),
+    (2, tuple(range(4 * 1024, 17 * 1024, 1024))),
+    (4, tuple(range(8 * 1024, 31 * 1024, 1024))),
+    (8, tuple(range(16 * 1024, 61 * 1024, 4 * 1024))),
+    (16, tuple(range(32 * 1024, 121 * 1024, 8 * 1024))),
+)
+"""Every size a run on the container runner gets: each vCPU count, smallest first, with the memory sizes in MiB it
+comes with, smallest first."""
 
 
-class ArtifactOutputTarget(_OutputTargetBase):
-    """Collect each run's ``$ROBOTO_OUTPUT_DIR`` as artifacts of that invocation. Every runner supports it."""
+def container_runner_size(memory_mib: int, vcpu: typing.Optional[float] = None) -> typing.Optional[tuple[float, int]]:
+    """Return the ``(vcpu, memory_mib)`` a run on the container runner gets for a shape, or ``None`` when none is
+    that large.
 
-    kind: typing.Literal["artifacts"] = "artifacts"
+    Roboto rounds the shape up to the smallest size in :py:data:`CONTAINER_RUNNER_SIZES` with at least ``vcpu``
+    vCPUs, then to its smallest memory of at least ``memory_mib``.
+
+    Args:
+        memory_mib: Memory the shape asks for, in MiB.
+        vcpu: vCPUs the shape asks for, or ``None`` when it names none.
+    """
+    for size_vcpu, size_memories_mib in CONTAINER_RUNNER_SIZES:
+        if vcpu is not None and size_vcpu < vcpu:
+            continue
+        size_memory_mib = next((memory for memory in size_memories_mib if memory >= memory_mib), None)
+        if size_memory_mib is not None:
+            return size_vcpu, size_memory_mib
+    return None
 
 
-OutputTarget = typing.Annotated[
-    typing.Union[DatasetOutputTarget, ArtifactOutputTarget],
-    pydantic.Field(discriminator="kind"),
-]
-"""Where a release's runs collect their outputs."""
+_GPU_IN_SHAPE = (
+    "'gpu' cannot be set in a shape: Roboto offers no GPU. A version states a GPU need as "
+    "'launch_requirements.requires_gpu'"
+)
+"""Why a shape that names a GPU is refused."""
 
 
 class ReleaseExecutable(pydantic.BaseModel):
     """What a new release runs: a container image, Python code, or both.
 
-    Code is sent as bytes; the platform stores it and records the reference itself.
+    Code is sent as bytes; Roboto stores it and records the reference itself.
+
+    Code without an image runs in Roboto's Python environment. Code with an image runs in that image, which must be
+    one of these, or Roboto raises ``RobotoInvalidRequestException``:
+
+    - The image of a live version that sets ``can_host_python_actions``, of one of the organization's actions or of
+      one on the Action Hub.
+    - The image of this version, when it sets ``can_host_python_actions`` itself.
+    - The image that the action's latest version already runs its Python code in.
+    - One of Roboto's own Python images.
     """
 
     image_ref: typing.Optional[str] = None
@@ -133,9 +150,13 @@ class ReleaseExecutable(pydantic.BaseModel):
 class CreateReleaseRequest(pydantic.BaseModel):
     """Request payload to publish an action release: what it runs and with which defaults.
 
-    Releases are immutable and numbered. Publishing one never changes what an existing release runs. Roboto
-    chooses the release's :py:class:`Runner`: the light runner for a release that ships only Python code and fits
-    it, the container runner otherwise.
+    Versions are immutable and numbered. Publishing one never changes what an existing version runs. Roboto chooses
+    the :py:class:`Runner` of each invocation; :py:attr:`ActionVersion.runners` lists the runners a version's
+    invocations may run on.
+
+    Constructing a request that sets ``egress``, ``requires_downloaded_inputs`` or ``output`` raises
+    ``pydantic.ValidationError``: whether runs reach the internet, whether their inputs are downloaded first, and where
+    their outputs go are stated in ``launch_requirements``, and a version has no default output.
     """
 
     executable: ReleaseExecutable
@@ -162,23 +183,18 @@ class CreateReleaseRequest(pydantic.BaseModel):
 
     container: typing.Optional[ContainerParameters] = None
     """How to start the release's container: its entry point, command, environment variables and working
-    directory. Setting it runs the release on the container runner."""
+    directory. Setting it runs every invocation of the version on the container runner."""
 
-    requires_downloaded_inputs: typing.Optional[bool] = None
-    """Whether a run's input files are downloaded before it starts. ``True`` runs the release on the container
-    runner. ``None``, the default, lets Roboto decide by runner: the container runner downloads them, and the light
-    runner, which has no disk to download them onto, does not, so the action's code reads its inputs through the
-    SDK. The version Roboto publishes records what it decided."""
+    launch_requirements: LaunchRequirements
+    """What the code needs for an invocation to work: where its outputs go, whether it reaches the internet, and
+    whether it needs a GPU, which Roboto does not offer; optionally, which inputs it reads and whether they are
+    downloaded first."""
 
-    output: typing.Optional[OutputTarget] = None
-    """Where runs collect their outputs. Unset, they collect nothing."""
-
-    egress: typing.Optional[EgressPosture] = None
-    """Whether runs may reach the public internet. Unset, the runner's default applies. An invocation
-    may override it."""
-
-    launch_requirements: typing.Optional[LaunchRequirements] = None
-    """What an invocation needs for the code to work. Unset, nothing is enforced."""
+    can_host_python_actions: bool = False
+    """Whether the version's image can run other actions' Python code: it has ``python3``, version 3.9 or later, on
+    its ``PATH``. Setting it without an ``executable.image_ref`` raises
+    :py:class:`~roboto.exceptions.RobotoContradictoryActionVersionException`. Roboto lists the image of a version that
+    sets it among the images a Python action can run in."""
 
     version: typing.Optional[str] = None
     """The version number to publish, for example ``"1.2.0"``. For an action's first release it defaults
@@ -194,7 +210,21 @@ class CreateReleaseRequest(pydantic.BaseModel):
                     f"{', '.join(named)} cannot be set: Roboto chooses the runner. Container settings go in "
                     "'container'."
                 )
+            moved = [f"'{key}' {where}" for key, where in _MOVED_RELEASE_FIELDS.items() if key in data]
+            if moved:
+                raise ValueError("; ".join(moved))
         return data
+
+
+_MOVED_RELEASE_FIELDS = {
+    "egress": "cannot be set here: state it as 'launch_requirements.egress'",
+    "requires_downloaded_inputs": "cannot be set here: state it as 'launch_requirements.staged_inputs'",
+    "output": (
+        "cannot be set: a version of an action has no default output. State where outputs go as "
+        "'launch_requirements.output'"
+    ),
+}
+"""Each field that ``CreateReleaseRequest`` refuses, mapped to the error text that names where to state it."""
 
 
 class CreateVersionedActionRequest(pydantic.BaseModel):
@@ -241,8 +271,21 @@ class ActionVersion(pydantic.BaseModel):
     digest: str
     """Hash of the release's content."""
 
-    runner: Runner
-    """The runner the release's runs execute on, as Roboto chose it."""
+    runners: list[Runner]
+    """The runners an invocation of this version may run on: ``[Runner.Light, Runner.Container]`` or
+    ``[Runner.Container]``.
+
+    Roboto lists the light runner, where it offers one, for a version that meets every condition below:
+
+    - It ships Python code and no image, and sets no ``container``.
+    - It needs no inputs downloaded before it starts, and does not require its outputs in a dataset.
+    - It needs nothing the light runner lacks, such as internet access.
+    - Its default shape and timeout fit the light runner.
+
+    Roboto then runs each invocation on the light runner unless the invocation asks for more than it offers: more
+    vCPU, memory or disk, a timeout longer than the light runner allows, or outputs uploaded into a dataset. Such an
+    invocation runs on the container runner, so one version may run on arm64 for one invocation and on x86_64 for
+    another."""
 
     grants: list[str]
     """What the release's runs may do; see :py:attr:`CreateReleaseRequest.grants`."""
@@ -262,17 +305,14 @@ class ActionVersion(pydantic.BaseModel):
     timeout_s_default: typing.Optional[int] = None
     """Default run timeout in seconds. Unset, each run gets its organization's default."""
 
-    requires_downloaded_inputs: bool = True
-    """Whether a run's input files are downloaded before it starts."""
-
-    output: typing.Optional[dict[str, typing.Any]] = None
-    """Where runs collect their outputs, in :py:data:`OutputTarget`'s fields."""
-
-    egress: typing.Optional[EgressPosture] = None
-    """Default network posture for runs."""
-
-    launch_requirements: typing.Optional[LaunchRequirements] = None
+    launch_requirements: LaunchRequirements
     """What an invocation needs for the code to work."""
+
+    can_host_python_actions: bool = False
+    """Whether the version's image can run other actions' Python code; see
+    ``CreateReleaseRequest.can_host_python_actions``. ``executable.image_ref`` is pinned to the image's digest
+    when the image is in Roboto's registry. An image in another registry keeps the tag it was published with, and
+    that registry may later point the tag at other content."""
 
     created: datetime.datetime
     """When the release was published."""
@@ -288,3 +328,46 @@ class ActionVersion(pydantic.BaseModel):
 
     replaced_by: typing.Optional[str] = None
     """The version a deleted release's labels moved to."""
+
+    @property
+    def runner(self) -> Runner:
+        """Deprecated. The first of :py:attr:`runners`.
+
+        An invocation runs on this runner unless it asks for more than the runner offers. Read :py:attr:`runners`
+        instead. Reading it issues a ``DeprecationWarning``.
+        """
+        _warn_deprecated("ActionVersion.runner", "ActionVersion.runners")
+        return self.runners[0]
+
+    @property
+    def egress(self) -> EgressPosture:
+        """Deprecated. Whether the version's runs reach the public internet.
+
+        Read ``launch_requirements.egress`` instead. Reading it issues a ``DeprecationWarning``.
+        """
+        _warn_deprecated("ActionVersion.egress", "ActionVersion.launch_requirements.egress")
+        return self.launch_requirements.egress
+
+    @property
+    def requires_downloaded_inputs(self) -> bool:
+        """Deprecated. Whether a run's input files are downloaded before it starts.
+
+        Read ``launch_requirements.staged_inputs`` instead. Reading it issues a ``DeprecationWarning``.
+        """
+        _warn_deprecated("ActionVersion.requires_downloaded_inputs", "ActionVersion.launch_requirements.staged_inputs")
+        return bool(self.launch_requirements.staged_inputs)
+
+    @property
+    def output(self) -> typing.Optional[dict[str, typing.Any]]:
+        """Deprecated. ``{"kind": "artifacts"}`` when the version requires its outputs kept as artifacts, else ``None``.
+
+        Read ``launch_requirements.output`` instead. Reading it issues a ``DeprecationWarning``.
+        """
+        _warn_deprecated("ActionVersion.output", "ActionVersion.launch_requirements.output")
+        if self.launch_requirements.output is OutputChannel.Artifacts:
+            return {"kind": OutputChannel.Artifacts.value}
+        return None
+
+
+def _warn_deprecated(name: str, replacement: str) -> None:
+    warnings.warn(f"{name} is deprecated; read {replacement} instead.", DeprecationWarning, stacklevel=3)

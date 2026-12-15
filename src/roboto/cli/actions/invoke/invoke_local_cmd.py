@@ -23,8 +23,10 @@ from .action_resolution import (
     resolve_action_source,
 )
 from .cli_args import (
+    OUTPUT_METAVAR,
     add_input_specification_args,
     add_parameter_args,
+    upload_destination_from_output,
 )
 from .docker_action_runner import (
     DockerActionRunner,
@@ -173,7 +175,7 @@ def _run_python_action(
     org_id: str,
     dataset_id: str,
 ) -> None:
-    """Run a local action's Python file in Roboto's Python environment, limited as the light runner would limit it.
+    """Run a local action's Python file in Roboto's Python environment, limited as its runner would limit it.
 
     Args:
         args: Parsed command-line arguments, whose Python-action flags override the limits.
@@ -189,18 +191,20 @@ def _run_python_action(
     """
     limits = run_limits(
         light_runner=LightRunnerLimits.fetch(context.roboto_client, org_id),
-        release_timeout_s=release.timeout_s_default,
+        release=release,
+        dataset_id=getattr(args, "dataset_id", None),
+        upload_destination=args.output,
         cpus=args.cpus,
         memory_mib=args.memory,
         resource_limits=not args.no_resource_limits,
         timeout_s=args.run_timeout,
         network=args.network,
     )
-    if limits.network != "none" and release.egress is not actions.EgressPosture.Open:
+    if limits.network != "none" and release.launch_requirements.egress is not actions.EgressPosture.Open:
         print(
             "Note: on Roboto this action reaches only Roboto's API and storage unless action.json sets "
-            "`release.egress` to `open`; here it can reach the internet too. Pass --network none to run it with no "
-            "network.",
+            "`release.launch_requirements.egress` to `open`; here it can reach the internet too. Pass --network none "
+            "to run it with no network.",
             flush=True,
         )
     print(SECTION_TEMPLATE.format(SECTION_NAME="action"))
@@ -217,6 +221,21 @@ def _run_python_action(
     ).run()
     if exit_code != 0:
         raise SystemExit(exit_code)
+
+
+def _positive_mib(arg: str) -> int:
+    """Read ``--memory`` as an argparse ``type``: a whole number of MiB above zero.
+
+    Raises:
+        argparse.ArgumentTypeError: ``arg`` is not a whole number above zero.
+    """
+    try:
+        mib = int(arg)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a whole number of MiB above 0") from None
+    if mib <= 0:
+        raise argparse.ArgumentTypeError("must be a whole number of MiB above 0")
+    return mib
 
 
 def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
@@ -256,8 +275,10 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
         "Python actions",
         "How a local action that ships only a Python file runs. It runs in Roboto's Python environment image: Python, "
         "the analysis packages Roboto's runners carry, and this SDK. The first run builds the image on this machine, "
-        "which takes a few minutes; later runs with the same SDK reuse it. By default the action runs as close to "
-        "Roboto's light runner as Docker allows. These flags are ignored for an action that runs its own image.",
+        "which takes a few minutes; later runs with the same SDK reuse it. By default the run gets the limits of the "
+        "runner that Roboto would run the same invocation on: the light runner when ``release`` in action.json, these "
+        "flags and --dataset all fit it, else the container runner, and the command prints why. These flags are "
+        "ignored for an action that runs its own image.",
     )
     python_group.add_argument(
         "--platform",
@@ -269,13 +290,20 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
     python_group.add_argument(
         "--cpus",
         type=float,
-        help="CPUs the run may use. Defaults to the light runner's.",
+        help=(
+            "CPUs the run may use. Defaults to the light runner's or, when the run would use the container runner, "
+            "to those of the smallest container runner size that holds ``release.shape`` in action.json and --memory."
+        ),
     )
     python_group.add_argument(
         "--memory",
-        type=int,
+        type=_positive_mib,
         metavar="MIB",
-        help="Memory the run may use, in MiB. Defaults to the light runner's; a run that uses more is killed.",
+        help=(
+            "Memory the run may use, in MiB; a run that uses more is killed. Defaults to the light runner's or, when "
+            "the run would use the container runner, to that of the smallest container runner size that holds "
+            "``release.shape`` in action.json and --cpus."
+        ),
     )
     python_group.add_argument(
         "--no-resource-limits",
@@ -288,7 +316,20 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help=(
             "Kill the run after this many seconds, ending the command with exit code 124. Defaults to "
-            "``release.timeout_s_default`` in action.json, else the light runner's longest run; ``0`` sets none."
+            "``release.timeout_s_default`` in action.json, else the light runner's longest run, or none when the run "
+            "would use the container runner; ``0`` sets none."
+        ),
+    )
+    python_group.add_argument(
+        "--output",
+        type=upload_destination_from_output,
+        metavar=OUTPUT_METAVAR,
+        help=(
+            "Where the outputs would go on Roboto, as ``roboto actions invoke --output`` states it: ``artifacts``, "
+            "``none``, or the ID of a dataset to upload into. A local run uploads nothing either way. For an action "
+            "whose version lets each invocation choose (``invocation_chooses``), a dataset ID gives the run the "
+            "container runner's limits, and ``artifacts`` or ``none`` keep a run with --dataset on the light "
+            "runner's limits, as Roboto would."
         ),
     )
     python_group.add_argument(
@@ -296,8 +337,8 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
         choices=NETWORKS,
         help=(
             "Docker network to run in. Defaults to ``bridge``, the closest a local run gets to Roboto, where an action "
-            "reaches Roboto's API and storage, and the internet too only when ``release.egress`` is ``open``. "
-            "``none`` cuts off every request, Roboto's included."
+            "reaches Roboto's API and storage, and the internet too only when "
+            "``release.launch_requirements.egress`` is ``open``. ``none`` cuts off every request, Roboto's included."
         ),
     )
     parser.add_argument(

@@ -23,6 +23,12 @@ from .action_version import (
     CreateVersionedActionRequest,
     ReleaseExecutable,
 )
+from .launch_requirements import (
+    EgressPosture,
+    LaunchRequirements,
+    OutputChannel,
+    fill_unstated_launch_requirements,
+)
 
 CPU_UNITS_PER_VCPU = 1024
 """A v1 file's ``compute_requirements.vCPU`` counts CPU units; a release counts vCPUs."""
@@ -42,17 +48,20 @@ V1_FIELDS = (
     "requires_downloaded_inputs",
     "timeout",
 )
-"""Fields only a v1 file may set. A v2 or v3 file states what its action runs inside ``release`` instead."""
+"""Fields only a v1 file may set. Every later schema states what its action runs inside ``release`` instead."""
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
 """Values of ``schema_version`` the SDK reads. ``3`` is the current schema."""
+
+CURRENT_SCHEMA_VERSION = SUPPORTED_SCHEMA_VERSIONS[-1]
+"""The ``schema_version`` of the current schema, which ``roboto actions init`` templates and new files should use."""
 
 _SUBSTRATES = ("fargate", "microvm")
 _CONTAINER_FIELDS = ("entry_point", "command", "env_vars", "workdir")
 
 
 class ActionConfigExecutable(ReleaseExecutable):
-    """What a v2 or v3 file's release runs: a container ``image_ref``, or a Python file named by its path.
+    """What a file's release runs: a container ``image_ref``, or a Python file named by its path.
 
     The Python file is read when the action is created and sent as the release's ``payload``. The executable
     may name neither when ``roboto actions create --image`` or ``--payload`` supplies the code, as it must
@@ -72,8 +81,8 @@ class ActionConfigExecutable(ReleaseExecutable):
 
 
 class ActionConfigRelease(CreateReleaseRequest):
-    """A v2 or v3 file's ``release``: :py:class:`CreateReleaseRequest`, with ``grants`` required and the
-    executable allowed to name a Python file."""
+    """A file's ``release``: :py:class:`CreateReleaseRequest`, with ``grants`` required and the executable allowed to
+    name a Python file."""
 
     grants: list[str] = pydantic.Field(min_length=1)
     """What the release's runs may do, as ``entity:verb`` grants. Required in a file, so that what an
@@ -112,18 +121,32 @@ class ActionConfig(pydantic.BaseModel):
     - v3 (``"schema_version": 3``), the current schema, is the body of ``POST /v1/actions/<name>``
       (:py:class:`CreateVersionedActionRequest`) as a file: ``name``, ``description``, ``short_description``,
       ``tags``, ``metadata``, and ``release``, an :py:class:`ActionConfigRelease`. The field names and units
-      are the API's. A release that names ``substrate``, ``substrate_config`` or ``runner`` is refused:
-      Roboto chooses the runner.
+      are the API's. A release that names ``substrate``, ``substrate_config`` or ``runner`` is refused: Roboto
+      chooses the runner. The release's launch requirements read as follows:
+
+      - ``staged_inputs`` and ``egress`` may be stated in ``launch_requirements``, or beside it as
+        ``requires_downloaded_inputs`` and ``egress``, as SDK 0.68 wrote them. Stating one both ways with different
+        values is refused.
+      - ``launch_requirements.staged_inputs``, ``.output``, ``.egress`` and ``.requires_gpu`` may be left out.
+        ``staged_inputs`` is then ``false``, ``output`` is ``invocation_chooses``, ``egress`` is ``deny_all``, and
+        ``requires_gpu`` is ``false``.
+      - A ``shape`` that sets ``gpu`` is refused: Roboto offers no GPU, and a GPU need is stated as
+        ``launch_requirements.requires_gpu``.
+      - An ``output`` beside ``launch_requirements``, as SDK 0.68 wrote it, is dropped with a ``UserWarning``, since a
+        version has no default output. ``{"kind": "artifacts"}`` becomes ``launch_requirements.output``
+        ``artifacts`` when the release states no ``launch_requirements.output``; one that names a dataset is
+        refused. ``launch_requirements.payload`` is dropped with a ``UserWarning`` too.
     - v2 (``"schema_version": 2``) reads as v3 does, and also accepts a release written for SDK 0.66, which
       named ``substrate`` (``"fargate"`` or ``"microvm"``) and ``substrate_config``. Reading such a file emits a
       ``UserWarning`` and translates the release: ``substrate`` is ignored, the ``entry_point``, ``command``,
       ``env_vars`` and ``workdir`` of a ``"fargate"`` ``substrate_config`` become ``container``, and a
       ``"fargate"`` release that leaves ``requires_downloaded_inputs`` out gets ``True``, as SDK 0.66 sent
-      for it. A ``"microvm"`` release that leaves it out keeps it unset, so Roboto decides. A release that names
+      for it, and one that leaves ``egress`` out gets ``open``, the internet access it ran with. A ``"microvm"``
+      release that leaves them out gets ``false`` and ``deny_all``, as a v3 release does. A release that names
       both ``container`` and ``substrate_config`` is refused, and so is ``runner``.
     - v1 (no ``schema_version``, or ``1``) is the legacy schema, which describes a container. The SDK
-      translates it as the platform translates an action created through ``POST /v1/actions``, so a v1 file
-      creates the action it always did.
+      translates it as Roboto translates an action created through ``POST /v1/actions``, so a v1 file
+      creates the action it always did, internet access and downloaded inputs included.
 
     A field from another schema is refused. Unknown fields are ignored.
     """
@@ -136,7 +159,7 @@ class ActionConfig(pydantic.BaseModel):
     name: str
     """Human-readable name of the action, unique within its organization."""
 
-    # Optional, both schemas
+    # Optional, every schema
     description: typing.Optional[str] = None
     """Human-readable description of the action."""
 
@@ -207,8 +230,8 @@ class ActionConfig(pydantic.BaseModel):
     def from_file(cls, path: pathlib.Path) -> "ActionConfig":
         """Read an action configuration from a JSON file, such as ``action.json``.
 
-        A ``schema_version`` 2 file whose release names ``substrate`` or ``substrate_config`` emits a
-        ``UserWarning`` saying how its release is translated.
+        Reading a file emits a ``UserWarning`` for each field of its release that is dropped, and for a
+        ``schema_version`` 2 release written for SDK 0.66.
 
         Args:
             path: Path to the JSON file.
@@ -230,7 +253,7 @@ class ActionConfig(pydantic.BaseModel):
     @pydantic.model_validator(mode="before")
     def enforce_invariants(cls, values: typing.Any) -> typing.Any:
         """Reject a file that mixes schemas, names an unknown schema, or sets both ``docker_config`` and
-        ``image_uri``, and translate a v2 release written for SDK 0.66."""
+        ``image_uri``, and state a v2 or v3 release's launch requirements in ``launch_requirements``."""
         if not isinstance(values, dict):
             return values
         schema_version = values.get("schema_version")
@@ -252,8 +275,12 @@ class ActionConfig(pydantic.BaseModel):
                 raise ValueError(f"a schema_version {schema_version} action.json must have a 'release'")
             if schema_version == 2 and isinstance(values["release"], dict):
                 values = {**values, "release": _release_without_substrate(values["release"])}
+            if isinstance(values["release"], dict):
+                values = {**values, "release": _release_with_launch_requirements(values["release"])}
         elif values.get("release") is not None:
-            raise ValueError("'release' needs \"schema_version\": 3; a legacy action.json has none")
+            raise ValueError(
+                f"'release' needs \"schema_version\": {CURRENT_SCHEMA_VERSION}; a legacy action.json has none"
+            )
         if values.get("docker_config") and values.get("image_uri"):
             raise ValueError(
                 "'docker_config' and 'image_uri' are mutually exclusive configuration options. "
@@ -267,26 +294,28 @@ class ActionConfig(pydantic.BaseModel):
         """Return the ``POST /v1/actions/<name>`` body this file describes.
 
         Args:
-            base_dir: The directory holding the file, which a v2 or v3 executable's ``python`` path is relative to.
+            base_dir: The directory holding the file, which a release executable's ``python`` path is relative to.
 
         Raises:
-            ValueError: A v1 file names no ``image_uri``, or a v2 or v3 file's release names no executable;
+            ValueError: A v1 file names no ``image_uri``, or another file's release names no executable;
                 Roboto needs one to create an action.
-            OSError: A v2 or v3 file names a Python file that cannot be read.
+            OSError: The file's release names a Python file that cannot be read.
         """
         return CreateVersionedActionRequest(
             description=self.description,
             short_description=self.short_description,
             tags=self.tags,
             metadata=self.metadata,
-            release=self.__v3_release(self.release, base_dir) if self.release is not None else self.__v1_release(),
+            release=self.__release_request(self.release, base_dir) if self.release is not None else self.__v1_release(),
         )
 
     def __v1_release(self) -> CreateReleaseRequest:
-        """Translate the legacy fields as the platform translates an action created through ``POST /v1/actions``.
+        """Translate the legacy fields as Roboto translates an action created through ``POST /v1/actions``.
 
-        CPU units become vCPUs, minutes become seconds, parameters are sorted by name, an unset
-        ``requires_downloaded_inputs`` means ``True``, and the container settings become the release's ``container``.
+        CPU units become vCPUs, minutes become seconds, parameters are sorted by name, and the container settings
+        become the release's ``container``. The launch requirements are those Roboto gives such an action: inputs
+        downloaded unless ``requires_downloaded_inputs`` is ``False``, each invocation choosing where its outputs go,
+        the public internet reachable, and no GPU.
         """
         if self.image_uri is None:
             raise ValueError("this action.json names no image_uri; an action needs an image to be created from it")
@@ -306,13 +335,16 @@ class ActionConfig(pydantic.BaseModel):
                 workdir=container.workdir,
                 env_vars=container.env_vars or {},
             ),
-            requires_downloaded_inputs=(
-                self.requires_downloaded_inputs if self.requires_downloaded_inputs is not None else True
+            launch_requirements=LaunchRequirements(
+                staged_inputs=self.requires_downloaded_inputs is not False,
+                output=OutputChannel.InvocationChooses,
+                egress=EgressPosture.Open,
+                requires_gpu=False,
             ),
         )
 
     @staticmethod
-    def __v3_release(release: ActionConfigRelease, base_dir: pathlib.Path) -> CreateReleaseRequest:
+    def __release_request(release: ActionConfigRelease, base_dir: pathlib.Path) -> CreateReleaseRequest:
         executable = release.executable
         if executable.image_ref is None and executable.python is None:
             raise ValueError(
@@ -366,10 +398,19 @@ def _release_without_substrate(release: dict[str, typing.Any]) -> dict[str, typi
                 key: substrate_config[key] for key in _CONTAINER_FIELDS if key in substrate_config
             }
             moved_container = True
-    # A "microvm" release that left this out stays unset, so Roboto may run it on the light runner.
+    # A "microvm" release that left this out is filled with false, as a v3 release is, so Roboto may run it on the
+    # light runner.
     downloads_inputs = substrate == "fargate" and release.get("requires_downloaded_inputs") is None
     if downloads_inputs:
         translated["requires_downloaded_inputs"] = True
+    # A "fargate" release ran with internet access under SDK 0.66. A "microvm" one is filled with deny_all, as a v3
+    # release is.
+    stated_requirements = release.get("launch_requirements") or {}
+    opens_egress = (
+        substrate == "fargate" and release.get("egress") is None and stated_requirements.get("egress") is None
+    )
+    if opens_egress:
+        translated["egress"] = EgressPosture.Open.value
 
     named_text = " and ".join(f"'{key}'" for key in named)
     message = [
@@ -380,11 +421,70 @@ def _release_without_substrate(release: dict[str, typing.Any]) -> dict[str, typi
         message.append("The container settings in 'substrate_config' are sent as 'container'.")
     if downloads_inputs:
         message.append("'requires_downloaded_inputs' is sent as true, which SDK 0.66 assumed when a file left it out.")
-    fixes = ['set "schema_version": 3', f"remove {named_text}"]
+    if opens_egress:
+        message.append("'egress' is sent as open, the internet access such a release ran with under SDK 0.66.")
+    fixes = [f'set "schema_version": {CURRENT_SCHEMA_VERSION}', f"remove {named_text}"]
     if moved_container:
         fixes.append("move the container settings into 'container'")
     if downloads_inputs:
-        fixes.append("set 'requires_downloaded_inputs': true")
+        fixes.append("set 'launch_requirements.staged_inputs': true")
+    if opens_egress:
+        fixes.append("set 'launch_requirements.egress': \"open\"")
     message.append(f"To stop this warning, {', '.join(fixes[:-1])} and {fixes[-1]}.")
     warnings.warn(" ".join(message), UserWarning, stacklevel=2)
+    return translated
+
+
+def _release_with_launch_requirements(release: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """Return a v2 or v3 file's release with every launch requirement stated in ``launch_requirements``.
+
+    ``ActionConfig`` describes how each is read and filled. A ``UserWarning`` names each field that is dropped.
+    """
+    requirements = dict(release.get("launch_requirements") or {})
+    translated = {key: value for key, value in release.items() if key not in ("requires_downloaded_inputs", "egress")}
+    # Each dropped field, mapped to the reason the warning gives for dropping it.
+    dropped: dict[str, str] = {}
+    if requirements.pop("payload", None) is not None:
+        dropped["launch_requirements.payload"] = "Roboto reads it from the executable"
+
+    for beside, requirement in (("requires_downloaded_inputs", "staged_inputs"), ("egress", "egress")):
+        value = release.get(beside)
+        if value is None:
+            continue
+        if requirements.get(requirement) is not None and requirements[requirement] != value:
+            raise ValueError(
+                f"release sets '{beside}' to {value!r} and 'launch_requirements.{requirement}' to "
+                f"{requirements[requirement]!r}; state it once, as 'launch_requirements.{requirement}'"
+            )
+        requirements[requirement] = value
+
+    output = release.get("output")
+    if isinstance(output, dict) and output.get("kind") == "dataset":
+        raise ValueError(
+            "release.output names a dataset, and a version of an action cannot collect into a fixed dataset; remove "
+            "'output' and set 'launch_requirements.output' to \"dataset\", which collects into the dataset each "
+            "invocation names"
+        )
+
+    fixes: list[str] = []
+    if output is not None:
+        if isinstance(output, dict) and output.get("kind") == "artifacts" and requirements.get("output") is None:
+            requirements["output"] = OutputChannel.Artifacts.value
+            dropped["output"] = "it is sent as the requirement 'launch_requirements.output': \"artifacts\""
+            fixes.append("set 'launch_requirements.output' to \"artifacts\"")
+        else:
+            dropped["output"] = "a version has no default output"
+    translated.pop("output", None)
+
+    translated["launch_requirements"] = fill_unstated_launch_requirements(requirements)
+
+    if dropped:
+        fixes.insert(0, f"remove {' and '.join(repr(field) for field in dropped)}")
+        warnings.warn(
+            "This action.json's release states "
+            + "; ".join(f"'{field}', which is dropped: {reason}" for field, reason in dropped.items())
+            + f". To stop this warning, {' and '.join(fixes)}.",
+            UserWarning,
+            stacklevel=2,
+        )
     return translated

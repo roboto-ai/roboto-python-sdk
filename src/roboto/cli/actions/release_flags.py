@@ -5,6 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import argparse
+import sys
 import typing
 
 from ...domain import actions
@@ -19,25 +20,31 @@ def overlay_release_flags(args: argparse.Namespace, base: dict[str, typing.Any])
 
     ``base`` holds :py:class:`~roboto.domain.actions.CreateReleaseRequest` fields, from a config file, the
     action's latest release, or the defaults of a new action. A flag replaces what ``base`` says; container
-    flags are merged into its ``container``. Roboto chooses the runner from the result. Exits with an error,
-    before anything is sent, for a release that runs nothing, or that sets container flags without an image.
+    flags are merged into its ``container``. Roboto chooses the runner of each invocation of the result. Exits with
+    an error, before anything is sent, for a release that runs nothing, that sets container flags without an image,
+    or whose ``--staged-inputs`` and ``--requires-downloaded-inputs`` disagree.
 
     Args:
         args: The parsed command line of ``roboto actions create`` or ``roboto actions update``.
         base: The release before the flags.
     """
     release = dict(base)
+    requirements = dict(release.get("launch_requirements") or {})
 
     had_image = _image_ref(release.get("executable")) is not None
     if args.image is not None or args.payload is not None:
         if (args.image is not None) is not had_image:
-            # The release moves between shipping an image and shipping only code, so the runner may change too:
-            # Roboto picks the default for whichever runner it chooses.
-            release.pop("requires_downloaded_inputs", None)
+            # The release moves between shipping an image and shipping only code, so whether the old executable's
+            # code read its inputs from disk says nothing about the new one: inputs are not staged unless
+            # --staged-inputs says so.
+            requirements["staged_inputs"] = False
         release["executable"] = {
             "image_ref": args.image,
             "payload": args.payload.read_bytes() if args.payload is not None else None,
         }
+        # Whether an image can run Python actions is a fact about that image, so a new executable claims it only
+        # when --can-host-python-actions says so again.
+        release["can_host_python_actions"] = False
     if not release.get("executable"):
         print_error_and_exit("A release must run something: pass --image or --payload.")
 
@@ -85,14 +92,37 @@ def overlay_release_flags(args: argparse.Namespace, base: dict[str, typing.Any])
     if args.grant:
         release["grants"] = args.grant
     if args.egress is not None:
-        release["egress"] = args.egress
-    if args.requires_downloaded_inputs is not None:
-        release["requires_downloaded_inputs"] = args.requires_downloaded_inputs == "true"
+        requirements["egress"] = args.egress
+    if args.output is not None:
+        requirements["output"] = args.output
+    staged_inputs = _staged_inputs_flag(args)
+    if staged_inputs is not None:
+        requirements["staged_inputs"] = staged_inputs
+    if requirements:
+        release["launch_requirements"] = requirements
+    if args.can_host_python_actions is not None:
+        release["can_host_python_actions"] = args.can_host_python_actions == "true"
     if args.release_version is not None:
         release["version"] = args.release_version
 
     with pydantic_validation_handler("Action release"):
         return actions.CreateReleaseRequest.model_validate(release)
+
+
+def _staged_inputs_flag(args: argparse.Namespace) -> typing.Optional[bool]:
+    """Return what ``--staged-inputs``, or its deprecated spelling ``--requires-downloaded-inputs``, asks for.
+
+    ``None`` when neither is given. Warns when the deprecated spelling is given, and exits with an error when the two
+    spellings disagree.
+    """
+    if args.requires_downloaded_inputs is not None:
+        print("[warning] --requires-downloaded-inputs is deprecated; use --staged-inputs.", file=sys.stderr)
+        if args.staged_inputs is not None and args.staged_inputs != args.requires_downloaded_inputs:
+            print_error_and_exit(
+                "--staged-inputs and --requires-downloaded-inputs disagree; pass --staged-inputs only."
+            )
+    given = args.staged_inputs if args.staged_inputs is not None else args.requires_downloaded_inputs
+    return given == "true" if given is not None else None
 
 
 def _image_ref(executable: typing.Any) -> typing.Optional[str]:

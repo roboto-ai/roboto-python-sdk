@@ -987,7 +987,12 @@ class EmbeddingRankedAnomaly(pydantic.BaseModel):
 
     percentile: float
     per_space: dict[str, float]
-    """Percentile of the row in each space, by space ID."""
+    """Percentile of the row in each space it was scored in, by space ID.
+
+    With ``spaces`` ``"all"``, Roboto ranks sessions holding rows of different spaces apart: the sessions holding the
+    same spaces against each other, in those spaces. ``ranked`` then takes these groups in turns (every group's first
+    row, then every group's second, and so on), and ``percentile`` and ``score`` compare a row only with the rows
+    that have the same keys here."""
 
     attributes: typing.Optional[dict[str, typing.Any]] = None
 
@@ -1068,7 +1073,10 @@ class EmbeddingAnomaliesResponse(pydantic.BaseModel):
     - At ``window`` for one session: the windows scored, idle and over the threshold.
     - At ``window`` for several sessions: ``sessions_scored`` and ``sessions_not_scored``; each session's own counts
       are in ``sessions``.
-    - At ``session`` and ``event``: the rows scored, and ``sessions_missing`` (at most 20).
+    - At ``session`` and ``event``: the rows scored, and ``sessions_missing`` (at most 20). A ranking of
+      sessions that hold rows of different spaces gives, instead of the per-space counts, ``groups`` (the spaces and
+      counts of each group ranked against itself) and ``groups_not_ranked`` (the groups left out as too few to
+      rank).
     """
 
     truncated: bool

@@ -14,6 +14,7 @@ import pydantic_core
 from ...association import Association
 from ...experimental import events as experimental_events
 from ...experimental.sessions import (
+    SessionDevice,
     SessionRecord,
     SessionStatus,
 )
@@ -33,6 +34,7 @@ from ..actions import (
     SourceProvenance,
 )
 from ..datasets import DatasetRecord
+from ..devices import DeviceRecord
 from ..events import EventRecord
 from ..files import (
     FileRecord,
@@ -41,6 +43,8 @@ from ..files import (
 )
 from ..platform_events import (
     DEFAULT_PLATFORM_EVENT_CATALOG,
+    DEVICE_ROOT,
+    MEMBER_ROOTS,
     SAMPLE_ACTION_DIGEST,
     SAMPLE_ACTION_NAME,
     SAMPLE_DATASET_ID,
@@ -62,10 +66,11 @@ from ..platform_events import (
     sample_platform_event,
 )
 from .namespace import (
-    ENVELOPE_ROOT,
     TRIGGER_ROOT,
     EventNamespace,
+    NamespaceSource,
     session_event_root,
+    session_root,
 )
 from .record import TriggerRecord
 from .sources import EventSubscription, Schedule
@@ -88,6 +93,21 @@ def _dataset() -> DatasetRecord:
         },
         tags=["validated", "nightly", "lidar-v2"],
         created=SAMPLE_TIME - datetime.timedelta(hours=2),
+        created_by=SAMPLE_USER,
+        modified=SAMPLE_TIME,
+        modified_by=SAMPLE_USER,
+    )
+
+
+def _device() -> DeviceRecord:
+    return DeviceRecord(
+        device_id="rover-07",
+        org_id=SAMPLE_ORG_ID,
+        device_type_id="dt_warehouse_rover",
+        metadata={"site": "warehouse-b"},
+        tags=["lidar-v2"],
+        custom_fields={},
+        created=SAMPLE_TIME - datetime.timedelta(days=90),
         created_by=SAMPLE_USER,
         modified=SAMPLE_TIME,
         modified_by=SAMPLE_USER,
@@ -177,6 +197,10 @@ def _session() -> SessionRecord:
     )
 
 
+def _session_devices() -> list[SessionDevice]:
+    return [SessionDevice(device_id="rover-07", device_type_id="dt_r4v7k2m9xq3p")]
+
+
 def _event() -> EventRecord:
     return EventRecord(
         event_id=SAMPLE_EVENT_ID,
@@ -263,12 +287,13 @@ def _as_json_mapping(record: pydantic.BaseModel) -> collections.abc.Mapping[str,
     return record.model_dump(mode="json")
 
 
-class SampleNamespaceSource:
+class SampleNamespaceSource(NamespaceSource):
     """Namespace source that loads every entity root, such as ``dataset`` and ``file``, from the sample records.
 
-    Each root has the shape it has when a trigger fires: ``action`` is the sample invocation's action provenance, and
-    ``upload`` holds only the upload's ``transaction_id``. Pass it to :py:class:`~roboto.domain.triggers.EventNamespace`
-    with a sample platform event to evaluate a condition or template against the sample scenario.
+    Each root has the shape it has when a trigger fires: ``action`` is the sample invocation's action provenance,
+    ``session`` is the sample session's record plus its ``device_ids`` and ``device_type_ids``, and ``upload`` holds
+    only the upload's ``transaction_id``. Pass it to :py:class:`~roboto.domain.triggers.EventNamespace` with a sample
+    platform event to evaluate a condition or template against the sample scenario.
     """
 
     def record_for_root(
@@ -283,7 +308,7 @@ class SampleNamespaceSource:
         if root == "action":
             return _as_json_mapping(_invocation().provenance.action)
         if root == "session":
-            return _as_json_mapping(_session())
+            return session_root(_session(), _session_devices())
         if root == "event":
             # A session event's event root has a session and topics in place of a dataset event's associations,
             # as in a real firing.
@@ -293,6 +318,62 @@ class SampleNamespaceSource:
         if root == "upload":
             return {"transaction_id": SAMPLE_TRANSACTION_ID}
         return None
+
+    def members_for_root(
+        self, root: str, event: PlatformEvent
+    ) -> collections.abc.Sequence[collections.abc.Mapping[str, typing.Any]]:
+        return [_as_json_mapping(_device())] if root == DEVICE_ROOT else []
+
+
+_UNLISTED_PATHS: frozenset[str] = frozenset(
+    {
+        "trigger.org_id",
+        "trigger.engine",
+        "dataset.org_id",
+        "dataset.roboto_record_version",
+        "dataset.administrator",
+        "dataset.storage_ctx",
+        "dataset.storage_location",
+        "device.org_id",
+        "file.org_id",
+        "file.association_id",
+        "file.fs_type",
+        "file.origination",
+        "file.parent_id",
+        "file.status",
+        "file.storage_type",
+        "file.upload_id",
+        "file.uri",
+        "action.org_id",
+        "invocation.org_id",
+        "invocation.idempotency_id",
+        "invocation.last_heartbeat",
+        "invocation.rich_input_data",
+        "invocation.resolved_input_data",
+        "invocation.provenance.action.org_id",
+        "invocation.provenance.executable",
+        "session.org_id",
+        "event.org_id",
+        "event.display_options",
+    }
+)
+"""Paths a trigger resolves that a sample leaves out, with everything under them.
+
+They hold Roboto's bookkeeping, such as storage locations, record versions and organization IDs, which a trigger author
+has no way to know the values of. A sample also leaves out the whole ``envelope`` root. Leaving a path out of the
+samples does not stop it resolving: a condition or template that names one still evaluates.
+"""
+
+
+def _without_unlisted(record: collections.abc.Mapping[str, typing.Any], prefix: str) -> dict[str, typing.Any]:
+    """Return ``record`` without the keys whose path is in ``_UNLISTED_PATHS``, at any depth."""
+    listed: dict[str, typing.Any] = {}
+    for key, value in record.items():
+        path = f"{prefix}.{key}"
+        if path in _UNLISTED_PATHS:
+            continue
+        listed[key] = _without_unlisted(value, path) if isinstance(value, collections.abc.Mapping) else value
+    return listed
 
 
 def template_paths(record: collections.abc.Mapping[str, typing.Any], prefix: str) -> list[str]:
@@ -315,14 +396,14 @@ def template_paths(record: collections.abc.Mapping[str, typing.Any], prefix: str
 
 
 class PlatformEventSample(pydantic.BaseModel):
-    """Sample of one platform event type: the event, every root it exposes, and the paths that resolve against them.
+    """Sample of one platform event type: the event, the roots it exposes, and the paths that resolve against them.
 
     Use a sample to see what a trigger's condition fields and target template placeholders, such as
     ``{{dataset.name}}``, resolve to before writing them. A sample is built with the same
     :py:class:`~roboto.domain.triggers.EventNamespace` and record models that serve a real firing, so its roots have
-    the shape a trigger sees. Every sample describes one scenario: one organization, robot, dataset, file, session,
-    and action invocation. The values are made up and name nothing that exists in Roboto. Carried in
-    ``PlatformEventSamplesResponse.samples``.
+    the shape a trigger sees, without the fields a trigger author has no use for. Every sample describes one scenario:
+    one organization, robot, dataset, file, session, and action invocation. The values are made up and name nothing
+    that exists in Roboto. Carried in ``PlatformEventSamplesResponse.samples``.
     """
 
     event_type: PlatformEventType
@@ -335,13 +416,13 @@ class PlatformEventSample(pydantic.BaseModel):
     """
 
     namespace: dict[str, dict[str, typing.Any]]
-    """Record of every root a condition or template may read for this event type, keyed by root name.
+    """Record of each root the sample shows for this event type, keyed by root name.
 
-    Begins with ``envelope`` and ``trigger``, then the roots the catalog exposes for the event type, sorted by name.
+    Begins with ``trigger``, then the roots the catalog exposes for the event type, sorted by name.
     """
 
     paths: list[str]
-    """Every ``root.path`` a condition field or ``{{ }}`` placeholder may name.
+    """Every ``root.path`` in ``namespace``, each of which a condition field or ``{{ }}`` placeholder may name.
 
     The paths follow the order of the roots and their fields in ``namespace``.
     """
@@ -372,9 +453,10 @@ def platform_event_sample(
 ) -> PlatformEventSample:
     """Build the sample of one platform event type.
 
-    The ``envelope``, ``trigger``, ``changed``, ``tag`` and ``schedule`` roots come from the same
+    The ``trigger``, ``changed``, ``tag`` and ``schedule`` roots come from the same
     :py:class:`~roboto.domain.triggers.EventNamespace` that serves them when a trigger fires. The entity roots, such as
-    ``dataset`` and ``file``, come from ``SampleNamespaceSource``.
+    ``dataset`` and ``file``, come from ``SampleNamespaceSource``. The sample leaves out the fields a trigger
+    author has no use for.
 
     Args:
         event_type: Platform event type to return the sample of.
@@ -388,14 +470,15 @@ def platform_event_sample(
     event = sample_platform_event(event_type)
     trigger = sample_schedule_trigger() if event_type is PlatformEventType.ScheduleFired else sample_trigger()
     namespace = EventNamespace(event, SampleNamespaceSource()).bound_to(trigger)
-    roots = [ENVELOPE_ROOT, TRIGGER_ROOT, *sorted(catalog.descriptor(event_type).exposed_roots)]
+    roots = [TRIGGER_ROOT, *sorted(catalog.descriptor(event_type).exposed_roots)]
 
     records: dict[str, dict[str, typing.Any]] = {}
     for root in roots:
-        record = namespace.record(root)
+        # A sample has one device, so the sample payload shows a member root as that one record.
+        record = namespace.members(root)[0] if root in MEMBER_ROOTS else namespace.record(root)
         if record is None:
             raise ValueError(f"Sample source hydrated nothing for root {root!r} of {event_type.value!r}.")
-        records[root] = dict(pydantic_core.to_jsonable_python(record))
+        records[root] = _without_unlisted(pydantic_core.to_jsonable_python(record), root)
 
     return PlatformEventSample(
         event_type=event_type,

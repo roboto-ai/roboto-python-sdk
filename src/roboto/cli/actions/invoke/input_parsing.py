@@ -34,7 +34,8 @@ def parse_input_spec(
        accepted, and each flag selects only its own kind of input: files, sessions, or topics.
        ``--session-id`` and ``--session-query`` given together select every session named by ID plus every
        session the query matches, each session once.
-    2. A dataset and paths within it: ``--dataset`` together with ``--file-path``.
+    2. A dataset and paths within it: ``--dataset`` together with ``--file-path``, less the files that
+       ``--exclude-paths`` matches.
 
     The two ways are mutually exclusive. Run ``args`` through ``validate_input_specification`` first to reject a
     command line that mixes them.
@@ -65,7 +66,9 @@ def parse_input_spec(
     dataset_id = getattr(args, "dataset_id", None)
     file_paths = getattr(args, "file_paths", None)
     if dataset_id is not None and file_paths:
-        return actions.InvocationInput.from_dataset_file_paths(dataset_id, file_paths)
+        return actions.InvocationInput.from_dataset_file_paths(
+            dataset_id, file_paths, exclude_paths=getattr(args, "exclude_paths", None)
+        )
 
     return None
 
@@ -73,10 +76,11 @@ def parse_input_spec(
 def validate_input_specification(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Reject input flag combinations argparse cannot express, before an invocation is submitted.
 
-    Two rules are enforced, in order:
+    Three rules are enforced, in order:
 
     1. The selector flags in ``_SELECTOR_FLAGS`` may not be combined with ``--dataset`` or ``--file-path``.
     2. ``--file-path`` requires ``--dataset``.
+    3. ``--exclude-paths`` requires ``--file-path``.
 
     Args:
         args: Parsed arguments from a parser that ``add_input_specification_args`` has configured.
@@ -96,6 +100,9 @@ def validate_input_specification(args: argparse.Namespace, parser: argparse.Argu
 
     if file_paths is not None and dataset_id is None:
         parser.error("--file-path requires --dataset to be specified.")
+
+    if getattr(args, "exclude_paths", None) is not None and file_paths is None:
+        parser.error("--exclude-paths requires --file-path to be specified.")
 
 
 def _has_selector_input(args: argparse.Namespace) -> bool:

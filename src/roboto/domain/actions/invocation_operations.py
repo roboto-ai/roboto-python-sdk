@@ -75,7 +75,9 @@ class CreateInvocationRequest(pydantic.BaseModel):
     compute_requirement_overrides: Optional[ComputeRequirements] = None
     """Compute requirements, such as vCPU and memory, that replace the action's own.
 
-    Fields left unset keep the action's values. ``None`` uses the action's own.
+    Fields left unset keep the action's values. ``None`` uses the action's own. An invocation can override only vCPU,
+    memory and storage; network access and GPU are set by the version of the action, in its
+    :py:class:`~roboto.domain.actions.LaunchRequirements`.
     """
 
     container_parameter_overrides: Optional[ContainerParameters] = None
@@ -147,10 +149,30 @@ class CreateInvocationRequest(pydantic.BaseModel):
     """
 
     upload_destination: Optional[InvocationUploadDestination] = None
-    """Dataset to upload the files the invocation writes to its output directory to.
+    """Where the files the invocation writes to its output directory go: a dataset, the invocation's artifacts, or
+    nowhere.
 
-    ``None`` uploads them to the dataset the invocation's input files and topics come from when they all come from one,
-    and otherwise not at all.
+    Which destinations a version of an action accepts depends on its output requirement
+    (:py:class:`~roboto.domain.actions.OutputChannel`). A destination the requirement does not accept raises
+    ``RobotoInvalidRequestException``.
+
+    - ``Dataset``: accepts a dataset destination. With ``None``, the outputs go into the invocation's data source or,
+      when it has none, into the one dataset its inputs name. Inputs name a dataset through a selector's
+      ``dataset_id`` or through the IDs of the files, topics and sessions they select, counting a file query that only
+      matches file IDs, such as ``file_id = "fl_1" OR file_id = "fl_2"``; inputs chosen by name or by any other query
+      do not name one. An invocation whose inputs name no dataset, or several, is refused.
+    - ``InvocationChooses``: accepts any destination. A dataset destination uploads the outputs into that dataset;
+      ``UploadDestinationType.Artifacts`` keeps them as artifacts of the invocation; and
+      ``UploadDestinationType.NoneCollected`` collects nothing. With ``None``, the outputs go where ``Dataset`` would
+      put them, except that an invocation whose inputs name no dataset, or several, keeps them as artifacts instead
+      of being refused.
+    - ``Artifacts``: accepts only ``UploadDestinationType.Artifacts``. With ``None``, too, the outputs are kept as
+      artifacts of the invocation.
+    - ``NoneCollected``: accepts only ``UploadDestinationType.NoneCollected``. With ``None``, too, nothing is
+      collected.
+
+    An invocation whose outputs go into a dataset runs on the container runner; keeping them as artifacts or
+    collecting none does not move it there.
     """
 
 

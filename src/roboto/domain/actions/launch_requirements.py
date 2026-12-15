@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import typing
+import warnings
 
 import pydantic
 
@@ -40,26 +41,44 @@ class EgressPosture(StrEnum):
     """
 
     DenyAll = "deny_all"
-    """No access to the public internet."""
+    """No access to the public internet.
+
+    Such a run pulls its container image only from Roboto's own registry. An image in a public registry, such as
+    Docker Hub or ``public.ecr.aws``, cannot be pulled, so every run of a version that names one fails before its code
+    starts."""
 
     Open = "open"
     """Access to the public internet."""
 
 
 class OutputChannel(StrEnum):
-    """Where an invocation collects its action's outputs.
+    """Where a version of an action requires each invocation to collect the action's outputs.
 
-    Both runners collect into the invocation's artifacts; only the container runner uploads into a dataset.
+    Both runners collect into the invocation's artifacts; only the container runner uploads into a dataset, so an
+    invocation whose outputs go into a dataset runs on the container runner.
     """
 
     Dataset = "dataset"
     """Upload of the outputs into a dataset."""
 
     Artifacts = "artifacts"
-    """Storage of the outputs as artifacts of the invocation."""
+    """Storage of the outputs as artifacts of the invocation.
+
+    An invocation keeps at most 10 files as artifacts, each at most 5 MB, and 20 MB in total, and uploading them may
+    take at most 20 seconds. Hidden files and empty files are not kept. A file beyond a limit is not kept, and the
+    invocation still completes; the invocation's log ends with a "Run artifacts" block that counts the files kept and
+    names each file not kept with the limit it exceeded."""
 
     NoneCollected = "none"
     """No collection of outputs."""
+
+    InvocationChooses = "invocation_chooses"
+    """No requirement: each invocation may state where its outputs go in
+    :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination`: a dataset, the invocation's artifacts
+    (``UploadDestinationType.Artifacts``), or nowhere (``UploadDestinationType.NoneCollected``).
+    An invocation that states none uploads them into its data source, when that is a dataset; else into the one
+    dataset its inputs name by ID; else it keeps them as artifacts of the invocation. An invocation that uploads into
+    a dataset runs on the container runner."""
 
 
 class InputRequirement(pydantic.BaseModel):
@@ -95,39 +114,81 @@ class InputRequirement(pydantic.BaseModel):
 class LaunchRequirements(pydantic.BaseModel):
     """Requirements that a version of an action declares its code needs for an invocation to work.
 
-    Roboto checks every invocation against ``inputs``: one that supplies an input of a kind the version does not
-    accept, or supplies none when one is required, raises ``RobotoInvalidRequestException``. Roboto checks the other
-    requirements only for a version that ships Python code or runs on the light runner. For such a version, an
-    invocation that contradicts a declared requirement, or whose runner cannot meet one, raises
-    ``RobotoInvalidRequestException``. Other versions run without those checks.
-
-    Every field except ``requires_gpu`` defaults to ``None``, which declares nothing; it never means "off". A
-    declaration that sets only some fields declares only those.
+    Every version of an action carries them. An invocation that contradicts one, or whose runner cannot meet one,
+    raises ``RobotoInvalidRequestException``. No invocation can change ``egress`` or ``requires_gpu``.
     """
 
     model_config = pydantic.ConfigDict(frozen=True)
 
     inputs: typing.Optional[InputRequirement] = None
-    """Kinds of input the code can read, and whether an invocation must supply one."""
+    """Kinds of input the code can read, and whether an invocation must supply one. ``None`` accepts every kind and
+    requires none."""
 
     staged_inputs: typing.Optional[bool] = None
     """Whether the code needs its input files downloaded to local disk before it starts.
 
     ``True`` if it does; ``False`` if it reads them through the SDK instead. Only files are downloaded; the code reads
-    sessions and topics through the SDK either way.
+    sessions and topics through the SDK either way. ``True`` runs every invocation on the container runner, since the
+    light runner has no disk to download onto. A new version that leaves it unset gets ``False``. Every published
+    version has it set.
     """
 
-    output: typing.Optional[OutputChannel] = None
-    """Where the code's outputs must be collected."""
+    output: OutputChannel
+    """Where the code's outputs must be collected, or ``OutputChannel.InvocationChooses`` when each invocation may
+    choose."""
 
-    payload: typing.Optional[bool] = None
-    """Whether the code is sent with each invocation (``True``) or built into a container image (``False``)."""
+    egress: EgressPosture
+    """Network access the code needs: ``EgressPosture.Open`` when it reaches the public internet,
+    ``EgressPosture.DenyAll`` when it must not. An invocation cannot change it."""
 
-    egress: typing.Optional[EgressPosture] = None
-    """Network access the code needs.
+    requires_gpu: bool
+    """Whether the code needs a GPU. Roboto offers no GPU, so creating a version with ``True`` raises
+    :py:class:`~roboto.exceptions.RobotoNoRunnerMeetsLaunchRequirementsException`."""
 
-    ``EgressPosture.Open`` when it reaches the public internet, ``EgressPosture.DenyAll`` when it must not.
+    @property
+    def payload(self) -> typing.Optional[bool]:
+        """Deprecated. Always ``None``; a ``payload`` passed at construction is ignored.
+
+        Read the version's ``executable`` instead: its ``payload_ref`` names the code sent with each invocation, and
+        its ``image_ref`` names the image. Reading it issues a ``DeprecationWarning``.
+        """
+        warnings.warn(
+            "LaunchRequirements.payload is deprecated and always None; read the version's executable instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return None
+
+
+def fill_unstated_launch_requirements(stated: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:
+    """Return a copy of ``stated`` with every launch requirement it leaves unset filled, for a version of an action.
+
+    This is the rule Roboto and the SDK share, and it is not meant for callers. The SDK applies it when it reads an
+    ``action.json`` of ``schema_version`` 2 or 3. Roboto applies it to a version that an earlier SDK sends without
+    every launch requirement, and to a version published before every launch requirement was required, after first
+    filling ``staged_inputs`` and ``egress`` by what such a version ran with. The requirements get these values:
+
+    - ``staged_inputs``, when unset: ``False``.
+    - ``output``, when unset: ``OutputChannel.InvocationChooses``.
+    - ``egress``, when unset: ``EgressPosture.DenyAll``.
+    - ``requires_gpu``, when unset: ``False``.
+
+    Every other key of ``stated`` is kept as it is.
+
+    Args:
+        stated: Launch requirements as a mapping, any of them unset or ``None``.
+
+    Returns:
+        A new mapping, in which a requirement this function sets is a JSON value: an enum member's string value or a
+        boolean.
     """
-
-    requires_gpu: bool = False
-    """Whether the code needs a GPU. ``False`` declares nothing, as ``None`` does for the other fields."""
+    filled = dict(stated)
+    if filled.get("staged_inputs") is None:
+        filled["staged_inputs"] = False
+    if filled.get("output") is None:
+        filled["output"] = OutputChannel.InvocationChooses.value
+    if filled.get("egress") is None:
+        filled["egress"] = EgressPosture.DenyAll.value
+    if filled.get("requires_gpu") is None:
+        filled["requires_gpu"] = False
+    return filled

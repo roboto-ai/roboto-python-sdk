@@ -378,6 +378,27 @@ class RobotoUnknownFieldAddressException(RobotoInvalidRequestException):
     """
 
 
+class RobotoContradictoryActionVersionException(RobotoInvalidRequestException):
+    """Roboto refused a new version of an action because its own fields contradict one another.
+
+    The message names every contradiction, for example ``can_host_python_actions`` set on a version that ships no
+    image. :py:meth:`~roboto.domain.actions.Action.create`,
+    :py:meth:`~roboto.domain.actions.Action.create_release` and :py:meth:`~roboto.domain.actions.Action.update` raise
+    it. Versions of the SDK that lack this class raise ``RobotoInvalidRequestException`` instead.
+    """
+
+
+class RobotoNoRunnerMeetsLaunchRequirementsException(RobotoInvalidRequestException):
+    """Roboto refused a new version of an action because no runner in this deployment can meet its launch requirements.
+
+    The message names, for each runner, the requirements it cannot meet, for example internet access on a deployment
+    whose runners offer none. A version that requires a GPU, which Roboto does not offer, gets one message that says
+    so. :py:meth:`~roboto.domain.actions.Action.create`,
+    :py:meth:`~roboto.domain.actions.Action.create_release` and :py:meth:`~roboto.domain.actions.Action.update` raise
+    it. Versions of the SDK that lack this class raise ``RobotoInvalidRequestException`` instead.
+    """
+
+
 class RobotoNotImplementedException(RobotoDomainException):
     """The request asks for an operation this deployment of Roboto does not provide."""
 

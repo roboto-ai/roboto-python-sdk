@@ -584,8 +584,9 @@ class Trigger:
                 organization creates no second invocation. ``None`` sets none.
             input_data_override: Gitignore-style patterns for the input files, in place of the trigger's
                 ``required_inputs``. ``None`` or an empty list uses ``required_inputs``.
-            upload_destination: Where Roboto uploads the files the action writes to its output directory. ``None``
-                uploads them to the dataset the inputs come from, when they all come from one.
+            upload_destination: Where the files the action writes to its output directory go: a dataset, the
+                invocation's artifacts, or nowhere. ``None`` leaves it to the version's output requirement, as
+                :py:attr:`~roboto.domain.actions.CreateInvocationRequest.upload_destination` describes.
 
         Returns:
             The new invocation, or ``None`` if an invocation with ``idempotency_id`` already exists.

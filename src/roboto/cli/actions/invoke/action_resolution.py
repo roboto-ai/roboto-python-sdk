@@ -57,14 +57,12 @@ class ActionSource:
     def requires_downloaded_inputs(self) -> bool:
         """Whether the action's input files are downloaded before it runs.
 
-        Left unset, ``True``, except for a release that ships only Python code and configures no container, which
-        Roboto runs on the light runner without downloading them: it has no disk to download them onto.
+        For an ``action.json`` with a ``release``, this is its ``launch_requirements.staged_inputs``, which reading
+        the file sets to ``False`` when the release leaves it out. Otherwise it is ``requires_downloaded_inputs`` of
+        the ``action.json`` or of the action, else ``True``.
         """
         if self.action_config and self.action_config.release is not None:
-            release = self.action_config.release
-            if release.requires_downloaded_inputs is not None:
-                return release.requires_downloaded_inputs
-            return release.executable.image_ref is not None or release.container is not None
+            return self.action_config.release.launch_requirements.staged_inputs is True
         if self.action_config and self.action_config.requires_downloaded_inputs is not None:
             return self.action_config.requires_downloaded_inputs
         elif self.action_record and self.action_record.requires_downloaded_inputs is not None:

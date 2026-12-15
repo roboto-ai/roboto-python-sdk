@@ -238,7 +238,7 @@ class Trigger:
             >>> from roboto.domain.triggers import Trigger
             >>> samples = Trigger.platform_event_samples()
             >>> samples[PlatformEventType.FileUploaded].paths[:3]
-            ['envelope.id', 'envelope.source', 'envelope.subject']
+            ['trigger.trigger_id', 'trigger.name', 'trigger.enabled']
         """
         roboto_client = RobotoClient.defaulted(roboto_client)
         response = roboto_client.get("v1/triggers/events/samples")
