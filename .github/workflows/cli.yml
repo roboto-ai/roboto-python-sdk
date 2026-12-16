@@ -212,3 +212,12 @@ jobs:
           files: dist/roboto-*
           body_path: RELEASE_NOTES.md
           make_latest: true
+
+  # Releases created with this workflow's token start no other workflow, so the casks are updated from here.
+  homebrew:
+    needs: [release]
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}

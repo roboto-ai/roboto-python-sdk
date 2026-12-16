@@ -1,0 +1,60 @@
+name: Update Homebrew casks
+
+# Writes the Homebrew casks in roboto-ai/homebrew-tap for one released version.
+# cli.yml calls this after it publishes a release. Run it by hand to repeat that for a version.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      HOMEBREW_TAP_DEPLOY_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "A released version, for example v0.69.0"
+        required: true
+        type: string
+
+jobs:
+  update-casks:
+    name: Write the casks to roboto-ai/homebrew-tap
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Refuse anything that is not a version
+        run: |
+          [[ "${VERSION}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+)?$ ]] || { echo "::error::'${VERSION}' is not a release version"; exit 1; }
+
+      # The key is a deploy key of homebrew-tap: it reaches that repository and no other.
+      - uses: actions/checkout@v6
+        with:
+          repository: roboto-ai/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+      - name: Refuse to move the casks to an older version
+        run: |
+          current="$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/roboto.rb)"
+          newest="$(printf '%s\n%s\n' "${current}" "${VERSION#v}" | sort -V | tail -n 1)"
+          [[ "${newest}" == "${VERSION#v}" ]] || { echo "::error::The casks are at ${current}, which is newer than ${VERSION}"; exit 1; }
+
+      - name: Write the casks
+        run: bash bump_version.sh "${VERSION}"
+
+      - name: Commit and push if they changed
+        run: |
+          if git diff --quiet; then
+            echo "::notice::The casks are already at ${VERSION}"
+            exit 0
+          fi
+          git config user.name "Roboto Bot-o"
+          git config user.email "no-reply@roboto.ai"
+          git commit -am "v${VERSION#v}"
+          git push origin HEAD:main
