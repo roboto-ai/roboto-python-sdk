@@ -24,6 +24,7 @@ from ..exceptions import (
 )
 from ..logging import LOGGER_NAME
 from ..sentinels import NotSet, is_set
+from ._connections import open_url
 from .options import HttpClientOptions
 from .request import (
     HttpRequest,
@@ -35,7 +36,6 @@ from .requester import (
     RobotoRequester,
 )
 from .response import HttpResponse
-from .tls import https_ssl_context
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -123,6 +123,13 @@ class HttpClient:
        replacing any earlier header of the same name.
     3. Sends the request. When an attempt raises, attempts remain, and the retry predicate in ``options`` accepts the
        exception, it waits the request's ``retry_wait`` and tries again. Otherwise the method raises.
+
+    Requests reuse connections. Once a response's body has been read to the end, the next request that any
+    ``HttpClient`` in the process sends to the same host takes its connection, with no new TCP connection or TLS
+    handshake. A connection unused for 15 seconds, or closed by the server, is replaced by a new one, and a response
+    closed before its body was read to the end closes its connection. Each attempt is sent once: a failure on a reused
+    connection raises as it does on a new one, and step 3 decides whether to try again. To open a new connection for
+    every request, set the ``ROBOTO_HTTP_CONNECTION_REUSE`` environment variable to ``0``.
 
     A request body (``data``) of bytes or a string is sent as given, a pydantic model as JSON holding the fields that
     were set, and any other value as the output of ``json.dumps``. A pydantic model or a dictionary also sets
@@ -457,8 +464,8 @@ class HttpClient:
                 wait=self.__wait(request_ctx.retry_wait),
             ):
                 with attempt:
-                    # S310 flags urlopen because it also opens file: URLs. Callers build the URL from a configured
-                    # endpoint, not from end-user input.
+                    # S310 flags a Request because urllib also opens file: URLs. Callers build the URL from a
+                    # configured endpoint, not from end-user input.
                     request = urllib.request.Request(request_ctx.url, method=request_ctx.method)  # noqa: S310
 
                     req_body = request_ctx.body
@@ -468,9 +475,7 @@ class HttpClient:
                     for key, value in headers.items():
                         request.add_header(key, value)
 
-                    response = HttpResponse(
-                        urllib.request.urlopen(request, timeout=timeout, context=https_ssl_context())  # noqa: S310
-                    )
+                    response = HttpResponse(open_url(request, timeout))
                     if only_method_and_origin:
                         logger.debug("Response: %s", response.status)
                     else:

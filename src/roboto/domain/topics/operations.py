@@ -51,14 +51,16 @@ class BaseAddRepresentationRequest(pydantic.BaseModel):
     format: typing.Optional[str] = None
     """Content format of the data, such as an image encoding or a ROS schema name.
 
-    For example ``"jpeg"`` or ``"sensor_msgs/Image"``. ``None`` keeps the stored format when the representation
-    already exists.
+    For example ``"jpeg"`` or ``"sensor_msgs/Image"``. When registering a message path's representation, ``None``
+    keeps the stored format if the representation already exists. When setting the topic's default
+    (:py:class:`~roboto.domain.topics.SetDefaultRepresentationRequest`), ``None`` records no format, because Roboto
+    reads the default for every message path that has no representation of its own.
     """
 
     transformations: typing.Optional[list[str]] = None
     """Transformations applied to produce the representation, in order.
 
-    Each is a ``"<kind>:<param>"`` string such as ``"downsample:0.5"`` (see
+    Each is a ``"<kind>:<param>"`` string such as ``"resize:0.5"`` (see
     :py:class:`~roboto.domain.topics.TransformationKind`).
 
     ``None`` keeps the stored list when the representation already exists, and records none otherwise. An empty list

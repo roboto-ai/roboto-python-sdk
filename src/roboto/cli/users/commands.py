@@ -16,11 +16,16 @@ from ..command import (
 from ..context import CLIContext
 
 
+def _user_for(args, context: CLIContext) -> User:
+    """Fetch the user that ``--id`` names, or the caller's own user when ``--id`` is omitted."""
+    if args.id:
+        return User.from_id(user_id=args.id, roboto_client=context.roboto_client)
+    return User.for_self(roboto_client=context.roboto_client)
+
+
 def show(args, context: CLIContext, parser: argparse.ArgumentParser):
-    if not args.id:
-        user = User.for_self(roboto_client=context.roboto_client)
-    else:
-        user = User.from_id(user_id=args.id, roboto_client=context.roboto_client)
+    """Print the record of the user that ``--id`` names, or of the caller's own user when ``--id`` is omitted."""
+    user = _user_for(args, context)
     print(json.dumps(user.to_dict(), indent=2))
 
 
@@ -33,15 +38,20 @@ def show_setup_parser(parser):
 
 
 def delete(args, context: CLIContext, parser: argparse.ArgumentParser):
+    """Delete the user that ``--id`` names, or the caller's own user when ``--id`` is omitted, and print its ID.
+
+    Unless ``--ignore-prompt`` is passed, the command first asks for confirmation, and deletes nothing unless the
+    answer is ``y`` or ``yes`` in any letter case.
+    """
     if not args.ignore_prompt:
         print("Are you absolutely sure you want to delete your user? [y/n]:", end=" ")
         choice = input().lower()
         if choice not in ["y", "yes"]:
             return
 
-    user = User.from_id(user_id=args.id, roboto_client=context.roboto_client)
+    user = _user_for(args, context)
     user.delete()
-    print(f"Successfully deleted user '{args.id}'")
+    print(f"Successfully deleted user '{user.user_id}'")
 
 
 def delete_setup_parser(parser):

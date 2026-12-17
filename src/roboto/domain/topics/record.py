@@ -126,14 +126,28 @@ class TransformationKind(StrEnum):
     """Kind of transformation applied to a topic's data to produce a representation of it.
 
     A representation lists each transformation applied to it in ``RepresentationRecord.transformations``, as a
-    ``"<kind>:<param>"`` string such as ``"downsample:0.5"`` or ``"encode:jpeg"``. This enum lists the kinds; the form
+    ``"<kind>:<param>"`` string such as ``"resize:0.5"`` or ``"encode:jpeg"``. This enum lists the kinds; the form
     of the parameter depends on the kind. Build these strings with ``with_param`` and split them with ``parse``.
     """
 
     DOWNSAMPLE = "downsample"
-    """Spatial or temporal downsampling. The parameter is a scale factor in ``(0, 1]``."""
+    """Spatial or temporal downsampling. The parameter is a scale factor in ``(0, 1]``.
+
+    The transformation string does not say which, so Roboto assumes that such a representation may hold fewer rows
+    than the topic, and a read of a topic declared over a ``data_range`` never uses it. A representation that keeps
+    every row and only makes each image smaller should list ``RESIZE`` instead.
+    """
     ENCODE = "encode"
-    """Re-encoding into another content format. The parameter is the target format, such as ``"jpeg"``."""
+    """Re-encoding into another content format. The parameter is the target format, such as ``"jpeg"``.
+
+    Each row is re-encoded on its own, so the representation keeps every row of the topic, with its timestamps.
+    """
+    RESIZE = "resize"
+    """Scaling of the image, or other picture, that each row holds. The parameter is the scale factor, in ``(0, 1]``.
+
+    Every row is kept with its timestamps, so a read of a topic declared over a ``data_range`` can use a
+    representation whose transformations are all ``RESIZE`` or ``ENCODE``.
+    """
 
     def with_param(self, param: object) -> str:
         """Build the ``"<kind>:<param>"`` transformation string for this kind and ``param``.
@@ -142,8 +156,8 @@ class TransformationKind(StrEnum):
             param: Parameter of the transformation, converted to a string.
 
         Examples:
-            >>> TransformationKind.DOWNSAMPLE.with_param(0.5)
-            'downsample:0.5'
+            >>> TransformationKind.RESIZE.with_param(0.5)
+            'resize:0.5'
         """
         return f"{self.value}:{param}"
 
@@ -173,7 +187,7 @@ class RepresentationRecord(pydantic.BaseModel):
     """Data record of a representation, as the Roboto API returns it.
 
     A representation is one stored copy of a topic's data, in one file format and possibly transformed, such as
-    downsampled or encoded as JPEG. Most of a topic's message paths share one representation, usually the MCAP or
+    resized or encoded as JPEG. Most of a topic's message paths share one representation, usually the MCAP or
     Parquet file that holds all of the topic's data; some message paths have further representations, such as a
     preview format.
     """
@@ -187,8 +201,9 @@ class RepresentationRecord(pydantic.BaseModel):
     format: typing.Optional[str] = None
     """Content format of the representation's data, or ``None`` when none was recorded, as for most non-image topics.
 
-    For an image topic, this is the image encoding of an encoded representation, such as ``"jpeg"`` or ``"png"``, or
-    the message schema name of the original data, such as ``"sensor_msgs/Image"``.
+    For an image topic, this is the media type of the images or video frames, such as ``"image/jpeg"`` or
+    ``"video/av1"``. Representations ingested before media types were recorded give the image encoding, such as
+    ``"jpeg"`` or ``"png"``, or the message schema name of the original data, such as ``"sensor_msgs/Image"``.
     """
 
     modified: datetime.datetime
@@ -207,7 +222,7 @@ class RepresentationRecord(pydantic.BaseModel):
     """Transformations applied, in order, to produce this representation, or an empty list for the original data.
 
     Each entry is a ``"<kind>:<param>"`` string whose kind is a ``TransformationKind`` value, such as
-    ``["downsample:0.5", "encode:jpeg"]``.
+    ``["resize:0.5", "encode:jpeg"]``.
     """
 
     version: int
@@ -230,6 +245,11 @@ class CanonicalDataType(enum.Enum):
     - ``char`` -> ``CanonicalDataType.String``
     - ``bool`` -> ``CanonicalDataType.Boolean``
     - ``byte`` -> ``CanonicalDataType.Byte``
+
+    Later Roboto releases can add types. When a :py:class:`~roboto.domain.topics.MessagePathRecord` or a
+    :py:class:`~roboto.domain.topics.SchemaFieldRecord` that Roboto returns holds a type this SDK version doesn't list,
+    the SDK reads that type as ``Unknown`` instead of failing to load the record. Requests accept only the types listed
+    here.
     """
 
     Array = "array"
@@ -297,6 +317,26 @@ class CanonicalDataType(enum.Enum):
 
     ULog files with ``ver_data_format`` below 2 use it.
     """
+
+
+_CANONICAL_DATA_TYPE_VALUES = frozenset(member.value for member in CanonicalDataType)
+
+
+def _known_canonical_data_type_or_unknown(value: object) -> object:
+    """Return ``CanonicalDataType.Unknown`` for a type name this SDK doesn't list, and ``value`` otherwise.
+
+    A newer Roboto can return a type added after this SDK was released, and a record holding it would otherwise fail
+    to load, along with the topic or schema it belongs to.
+    """
+    if isinstance(value, str) and value not in _CANONICAL_DATA_TYPE_VALUES:
+        return CanonicalDataType.Unknown
+    return value
+
+
+_CanonicalDataTypeAsRead = typing.Annotated[
+    CanonicalDataType, pydantic.BeforeValidator(_known_canonical_data_type_or_unknown)
+]
+"""A record's ``CanonicalDataType``, read as ``Unknown`` when this SDK doesn't list the type the API returns."""
 
 
 _FIXED_ARRAY_DATA_TYPE = re.compile(r"([^\[]+)\[(\d+)\]")
@@ -415,8 +455,11 @@ class MessagePathRecord(pydantic.BaseModel):
     exposes it as :py:attr:`~roboto.domain.topics.MessagePath.record`.
     """
 
-    canonical_data_type: CanonicalDataType
-    """Framework-independent data type of the field, which Roboto uses to choose how to display its data."""
+    canonical_data_type: _CanonicalDataTypeAsRead
+    """Framework-independent data type of the field, which Roboto uses to choose how to display its data.
+
+    ``CanonicalDataType.Unknown`` when Roboto returns a type this SDK version doesn't list.
+    """
 
     created: datetime.datetime
     """Time the message path was created."""
@@ -665,8 +708,11 @@ class SchemaFieldRecord(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(frozen=True)
 
-    canonical_data_type: CanonicalDataType
-    """Framework-independent data type of the field, which Roboto uses to choose how to display its data."""
+    canonical_data_type: _CanonicalDataTypeAsRead
+    """Framework-independent data type of the field, which Roboto uses to choose how to display its data.
+
+    ``CanonicalDataType.Unknown`` when Roboto returns a type this SDK version doesn't list.
+    """
 
     created: typing.Optional[datetime.datetime] = None
     created_by: str

@@ -645,7 +645,7 @@ class FileSystem:
         """Upload several local files to the association's files.
 
         Args:
-            files: Local files to upload, as a list or another collection that can be iterated more than once.
+            files: Local files to upload.
             file_destination_paths: Path to upload each local file to, keyed by local path. A file not in the
                 mapping is uploaded to the root under its own name.
             max_batch_size: Maximum number of files per upload batch. Each batch finishes uploading before the
@@ -669,7 +669,9 @@ class FileSystem:
             ... )
             >>> print(file_ids[pathlib.Path("/path/to/front_cam.yaml")])
         """
-        file_count = len(list(files))
+        # A generator can be read only once, and the files are read twice: to total their sizes and to upload them.
+        files = list(files)
+        file_count = len(files)
         progress_monitor = (
             TqdmProgressMonitor(
                 total=sum(file.stat().st_size for file in files),

@@ -123,6 +123,12 @@ class RobotoEnvKey(StrEnum):
 
     Roboto applies the changes after it uploads those files."""
 
+    HttpConnectionReuse = f"{ROBOTO_ENV_VAR_PREFIX}HTTP_CONNECTION_REUSE"
+    """Whether requests to Roboto reuse open connections. ``0`` opens a new connection for every request.
+
+    Read for each request. Unset, empty or any other value reuses connections. The responses are the same either
+    way; only speed changes."""
+
     InputDir = f"{ROBOTO_ENV_VAR_PREFIX}INPUT_DIR"
     """Directory Roboto downloads the invocation's selected files into, when it downloads them."""
 
@@ -235,6 +241,17 @@ def mcap_decompression_threads() -> int:
         DEFAULT_MCAP_DECOMPRESSION_THREADS,
     )
     return DEFAULT_MCAP_DECOMPRESSION_THREADS
+
+
+def http_connection_reuse() -> bool:
+    """Return whether requests reuse open connections, from ``ROBOTO_HTTP_CONNECTION_REUSE``.
+
+    :py:class:`~roboto.http.HttpClient` calls it for each request; to open a new connection for every request, set
+    ``ROBOTO_HTTP_CONNECTION_REUSE`` to ``0``.
+
+    Reads the environment at call time. Only ``0`` returns ``False``.
+    """
+    return os.environ.get(RobotoEnvKey.HttpConnectionReuse.value, "").strip() != "0"
 
 
 _roboto_env_instance: typing.Optional["RobotoEnv"] = None

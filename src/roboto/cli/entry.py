@@ -12,6 +12,7 @@ import typing
 import warnings
 
 from ..config import RobotoConfig
+from ..logging import default_logger
 from ..version import __version__
 from . import setup as setup_command
 from . import upgrade as upgrade_command
@@ -280,7 +281,12 @@ def entry():
             parser.print_help()
     finally:
         if not args.suppress_upgrade_check:
-            check_last_update()
+            try:
+                check_last_update()
+            except Exception as exc:
+                # Catches every exception from the release check, such as the OSError raised when ~/.roboto/tmp cannot
+                # be created, so that a failed check never replaces the command's own exception or exit status.
+                default_logger().debug("Could not check for a newer release of roboto: %s", exc)
 
 
 def __populate_context(

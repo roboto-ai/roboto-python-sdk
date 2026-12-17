@@ -1,23 +1,18 @@
-# 0.70.0
+# 0.71.0
 ## Breaking Changes
-  - `get_data_as_df` on `Topic`, `MessagePath` and `Event` returns different column types for MCAP topics with ROS 1, ROS 2, IDL or protobuf messages. Numeric columns keep their recorded type, such as `uint8` or `float32`, instead of `int64` or `float64`; array cells are numpy arrays instead of lists; and columns follow the message schema's order. Cast narrow columns before arithmetic that can overflow, and test an array cell with `len(cell)` instead of `if cell:`.
+  - Removed modules that were deleted from the SDK's source in 2024 but were still shipped in the package. Code that imports them stops importing. Import `RobotoCommand` and `RobotoCommandSet` from `roboto.cli.command` instead of `roboto.cli.command.model`; `QuerySpecification` and `SortDirection` from `roboto.query` instead of `roboto.query.query`; `RobotoSearch` from `roboto` instead of `roboto.query.roboto_search`; and `Match` from `roboto.analytics.signal_similarity` instead of `roboto.query.signal_similarity`. `roboto.serde`, `roboto.query.precanned` and `QuerySignal` have no replacement.
 
 ## Features Added
-  - APIs marked `@experimental` are now called Beta. The notice that the decorator puts at the top of a docstring, which `help()` shows, opens with "**Beta**" where it said "**Experimental**". Anyone can use a Beta API, and it may change or be removed without notice. The decorator and the `roboto.experimental` package keep their names.
-  - The docstrings of `SubmitStructuredQueryRequest.include` and `SubmitStructuredQueryRequest.value_counts` call the fields Preview where they said "Experimental". Each field has an effect only for the organizations and users that Roboto has turned its feature on for.
-  - `Topic.get_data` and `Topic.get_data_as_df` read MCAP topics with protobuf messages.
-  - `HttpRangeReader` and `roboto.formats.mcap.open_for_window` take a `url_refresher`, which supplies a fresh URL when a signed URL expires.
-  - The `ROBOTO_MCAP_DECOMPRESSION_THREADS` environment variable sets how many threads decompress MCAP data during a read.
+  - `TransformationKind.RESIZE` (`"resize:<factor>"`) marks a representation whose images, or other pictures, were scaled by a factor in `(0, 1]` with every row kept. A read of a topic declared over a `data_range` can use such a representation, as it can one that is only re-encoded (`encode`). Such a read never uses a `downsample` representation, which may have dropped rows, so a representation that only makes each image smaller should list `resize` instead of `downsample`. Older Roboto deployments reject a read plan whose selector names `resize`, and treat a `resize` representation as they treat a `downsample` one.
+  - Topics and schemas still load when Roboto returns a `canonical_data_type` this SDK version doesn't list: `MessagePathRecord` and `SchemaFieldRecord` read it as `CanonicalDataType.Unknown` instead of raising `pydantic.ValidationError`. A request that names such a type, such as `AddMessagePathRequest`, still raises `pydantic.ValidationError`.
 
 ## Behavior Changes
-  - `Topic.get_data_as_df` reads MCAP topics with ROS 1, ROS 2, IDL or protobuf messages several times faster and in less memory.
-  - MCAP topic reads download data in parallel.
+  - `HttpClient`, and so every SDK and CLI request to Roboto, reuses connections. A request to a host that an earlier request in the same process reached in the last 15 seconds is sent on that request's connection, with no new TCP connection or TLS handshake: `Dataset.from_id`, `list_files` and `get_topics` called in a row open one connection instead of three. Responses, errors, retries, timeouts and proxy settings are unchanged, and a request is never sent a second time because its connection was reused. Set the `ROBOTO_HTTP_CONNECTION_REUSE` environment variable to `0` to open a new connection for every request.
 
 ## Bugs Fixed
-  - Long MCAP topic reads no longer fail when a signed download URL expires or a download breaks off.
-  - `roboto.experimental.topics.Topic.get_data_as_record_batches` (beta) returns correct values for JSON integers beyond 64 bits and for some XCDR2-encoded messages.
-  - `Topic.get_data` and `Topic.get_data_as_df` return the columns of a Parquet topic in the file's order, instead of an order that could change between reads.
-  - `HttpRangeReader` errors and logs no longer include a signed URL's signature.
-  - File uploads, downloads and `HttpRangeReader` reads wait as long as a server's `Retry-After` asks, for up to 15 minutes, instead of failing after a few retries.
-  - `HttpRangeReader`s in one process share up to 32 connections per host and keep them open between files.
+  - The `roboto` CLI's check for a newer release no longer makes every command exit with a traceback after `~/.roboto/tmp/cli_state.json` is left empty or cut off, as commands running at the same time could leave it. The CLI replaces a state file it cannot read, saves the file in one step, and a failed check no longer replaces a command's own error or exit status.
+  - `Topic.set_default_representation` called without a `format` records no format, instead of keeping the format the representation already had, such as one registered for a single message path.
+  - `S3IntegrationService.register_bucket` and `roboto orgs register-bucket` register a bucket in `us-east-1`, instead of raising `pydantic.ValidationError`, and register a bucket whose location S3 reports as `EU` under `eu-west-1`.
+  - `Dataset.upload_files` and `FileSystem.upload_files` upload every file a generator yields, such as `path.glob("*.bag")`. They uploaded nothing, and raised no error.
+  - `roboto users delete` deletes the caller's own user. It raised `TypeError` after the confirmation prompt and deleted nothing.
 

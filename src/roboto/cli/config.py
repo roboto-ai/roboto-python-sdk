@@ -107,24 +107,28 @@ def check_last_update():
     When the lookup fails, nothing is saved or printed. Setting ``ROBOTO_CLI_SUPPRESS_UPGRADE_PROMPT`` to any value
     other than ``false``, in any letter case, still runs the check but prints no notice.
 
+    A state file that cannot be read, or that does not hold a saved check, counts as no saved check, and the next
+    successful lookup replaces it. Each save replaces the file in one step, so a command running at the same time
+    reads either the earlier check or the new one.
+
     Raises:
-        pydantic.ValidationError: ``~/.roboto/tmp/cli_state.json`` does not hold a saved check.
-        OSError: ``~/.roboto/tmp`` cannot be created, or the state file cannot be read or written.
+        OSError: ``~/.roboto/tmp`` cannot be created, or the state file cannot be written.
     """
     roboto_tmp_dir = pathlib.Path.home() / ".roboto" / "tmp"
     roboto_tmp_dir.mkdir(parents=True, exist_ok=True)
     cli_state_file = roboto_tmp_dir / "cli_state.json"
 
-    last_version = None
-
     state = CLIState(last_checked_version=None)
-    if cli_state_file.is_file():
-        state = CLIState.model_validate_json(cli_state_file.read_text())
-        last_version = state.last_version
+    try:
+        state = CLIState.model_validate_json(cli_state_file.read_bytes())
+    except (OSError, pydantic.ValidationError) as exc:
+        # Catches a missing or unreadable file (OSError) and contents that are not a saved check (ValidationError),
+        # such as an empty file.
+        logger.debug("No saved release check in %s: %s", cli_state_file, exc)
 
     if (
         state.last_checked_version is None
-        or __version__ != last_version
+        or __version__ != state.last_version
         or state.out_of_date is None
         or state.out_of_date is True
         or (utcnow() - datetime.timedelta(hours=1)) > state.last_checked_version
@@ -137,7 +141,10 @@ def check_last_update():
         state.last_version = __version__
         state.out_of_date = is_version_outdated(__version__, latest)
 
-        cli_state_file.write_text(state.model_dump_json())
+        # Imported here because setup.files imports this module.
+        from .setup.files import write_file_atomically
+
+        write_file_atomically(cli_state_file, state.model_dump_json())
 
         suppress_message = os.getenv("ROBOTO_CLI_SUPPRESS_UPGRADE_PROMPT", "false").lower() != "false"
 

@@ -389,7 +389,11 @@ class HttpResponse:
 
     @property
     def readable_response(self) -> urllib.response.addinfourl:
-        """Response ``urllib`` returned, for reading the body directly."""
+        """Response ``urllib`` returned, for reading the body directly.
+
+        Reading the body to its end lets the next request reuse the connection. Closing the response before then, as
+        leaving a ``with`` block does, closes the connection.
+        """
         return self.__response
 
     @property

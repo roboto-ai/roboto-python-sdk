@@ -791,7 +791,7 @@ class Topic:
             format: Content format of the data, such as an image encoding (``"jpeg"``) or a message schema name
                 (``"sensor_msgs/Image"``). ``None`` keeps the stored format when the representation already exists.
             transformations: Transformations applied to produce the representation, in order, as
-                ``"<kind>:<param>"`` strings such as ``"downsample:0.5"``
+                ``"<kind>:<param>"`` strings such as ``"resize:0.5"``
                 (see :py:class:`~roboto.domain.topics.TransformationKind`). ``None`` keeps the stored list when the
                 representation already exists, and records none otherwise.
 
@@ -1107,9 +1107,12 @@ class Topic:
             storage_format: File format the representation's data is stored in.
             version: Version number of the representation.
             format: Content format of the data, such as an image encoding (``"jpeg"``) or a message schema name
-                (``"sensor_msgs/Image"``). ``None`` keeps the stored format when the representation already exists.
+                (``"sensor_msgs/Image"``). ``None`` records no format, even when the representation already has one,
+                such as a format given when it was registered for a single message path. Roboto reads the default
+                for every message path that has no representation of its own, so one path's format would mislabel
+                the others.
             transformations: Transformations applied to produce the representation, in order, as
-                ``"<kind>:<param>"`` strings such as ``"downsample:0.5"``
+                ``"<kind>:<param>"`` strings such as ``"resize:0.5"``
                 (see :py:class:`~roboto.domain.topics.TransformationKind`). ``None`` keeps the stored list when the
                 representation already exists, and records none otherwise.
 

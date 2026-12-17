@@ -86,7 +86,7 @@ class RepresentationRecord(pydantic.BaseModel):
     transformations: list[str] = pydantic.Field(default_factory=list)
     """Transformations applied to the partition's data to produce this representation, in the order applied.
 
-    Empty for the original data. Each is a ``"<kind>:<param>"`` string, such as ``"downsample:0.5"`` or
+    Empty for the original data. Each is a ``"<kind>:<param>"`` string, such as ``"resize:0.5"`` or
     ``"encode:jpeg"``; :py:class:`~roboto.domain.topics.TransformationKind` lists the kinds.
     """
 

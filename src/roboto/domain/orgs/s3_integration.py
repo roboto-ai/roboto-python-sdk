@@ -94,6 +94,11 @@ class S3BucketIntegrationRecord(pydantic.BaseModel):
     """Result of the most recent health check, or ``None`` if the bucket has never been checked."""
 
 
+# S3 reports a bucket's region as a location constraint. The constraint is the region's name except for these two:
+# https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketLocation.html
+_REGION_BY_ALIASED_LOCATION_CONSTRAINT: dict[typing.Optional[str], str] = {None: "us-east-1", "EU": "eu-west-1"}
+
+
 class RegisterS3IntegrationRequest(pydantic.BaseModel):
     """Request body for ``S3IntegrationService.register_bucket``."""
 
@@ -251,7 +256,8 @@ class S3IntegrationService:
         if bucket_name not in bucket_names:
             raise ValueError(f"Account {account_id} does not own bucket {bucket_name}")
 
-        aws_region = self.__s3_client.get_bucket_location(Bucket=bucket_name)["LocationConstraint"]
+        location_constraint = self.__s3_client.get_bucket_location(Bucket=bucket_name)["LocationConstraint"]
+        aws_region = _REGION_BY_ALIASED_LOCATION_CONSTRAINT.get(location_constraint, location_constraint)
 
         response = self.__roboto_client.post(
             "v1/integrations/storage/s3/register",

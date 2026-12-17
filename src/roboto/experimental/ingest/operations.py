@@ -313,13 +313,13 @@ class RepresentationDeclaration(pydantic.BaseModel):
     transformations: list[str] = pydantic.Field(default_factory=list)
     """Transformations applied to the topic's data to produce what ``file_id`` holds, in the order applied.
 
-    Each is a ``"<kind>:<param>"`` string, as in ``["downsample:0.7", "encode:jpeg"]``;
+    Each is a ``"<kind>:<param>"`` string, as in ``["resize:0.7", "encode:jpeg"]``;
     :py:class:`~roboto.domain.topics.TransformationKind` lists the kinds. Empty for untransformed data.
     A read names them through ``roboto.experimental.topics.RepresentationSelector.transformations``,
     and with no selector Roboto prefers the representation with the fewest.
 
-    A representation can be read by row position when it is untransformed or every transformation is an ``encode``.
-    One with any other transformation, such as a ``downsample``, cannot,
+    A representation can be read by row position when it is untransformed or every transformation is an ``encode``
+    or a ``resize``. One with any other transformation, such as a ``downsample``, cannot,
     and a read of a topic declared over a ``data_range`` never uses it:
     on such a topic, everything it covers must also be covered by representations that can.
 

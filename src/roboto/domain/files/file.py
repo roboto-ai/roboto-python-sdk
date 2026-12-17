@@ -1232,7 +1232,7 @@ class File:
             RobotoUnauthorizedException: The caller cannot edit this file or a file a listed representation names.
 
         Examples:
-            Replace a camera topic's representation re-encoded as JPEG with one downsampled and re-encoded as
+            Replace a camera topic's representation re-encoded as JPEG with one resized and re-encoded as
             PNG, keeping the untransformed one that names the recording, and stop reading a debug topic at all:
 
             >>> from roboto.domain.files import File
@@ -1252,7 +1252,7 @@ class File:
             ...                     file_id="fl_67890",
             ...                     storage_format=RepresentationStorageFormat.MCAP,
             ...                     content_format="png",
-            ...                     transformations=["downsample:0.5", "encode:png"],
+            ...                     transformations=["resize:0.5", "encode:png"],
             ...                 ),
             ...             ],
             ...         ),
