@@ -59,8 +59,8 @@ class McapReader:
     """Reader that decodes the messages of an MCAP stream and keeps only selected fields.
 
     Reads the messages whose log time falls in a time range and, optionally, that are on one topic. Decodes messages
-    encoded as JSON, msgpack, ROS 1, or CDR (ROS 2 and OMG IDL schemas), and skips a ROS 1 or CDR message it cannot
-    decode.
+    encoded as JSON, msgpack, ROS 1, CDR (ROS 2 and OMG IDL schemas), or protobuf, and skips a ROS 1, CDR, or protobuf
+    message it cannot decode.
 
     Args:
         stream: Binary stream of the MCAP data to read.
@@ -197,8 +197,8 @@ class McapReader:
         return next_decode_result.message.log_time == timestamp
 
     def __decode_next(self) -> None:
-        # The ROS 1 and CDR decoder returns UNDECODABLE_MESSAGE, instead of raising, for a message it cannot decode, so
-        # that one such message does not end the read. Skip each one.
+        # The ROS 1, CDR, and protobuf decoder returns UNDECODABLE_MESSAGE, instead of raising, for a message it cannot
+        # decode, so that one such message does not end the read. Skip each one.
         while True:
             next_decode_result = next(self.__message_iterator, None)
             if next_decode_result is not None and next_decode_result.decoded_message is UNDECODABLE_MESSAGE:

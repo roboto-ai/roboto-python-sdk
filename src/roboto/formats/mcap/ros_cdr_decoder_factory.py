@@ -21,6 +21,8 @@ _logger = logging.getLogger(__name__)
 _CDR_SCHEMA_ENCODINGS = frozenset({"omgidl", "ros2idl", "ros2msg"})
 # Schema encoding carried on channels whose message encoding is "ros1".
 _ROS1_SCHEMA_ENCODING = "ros1msg"
+# Message and schema encoding of protobuf channels: a serialized FileDescriptorSet named by the root message type.
+_PROTOBUF_ENCODING = "protobuf"
 
 
 class _UndecodableMessage:
@@ -35,14 +37,14 @@ class _UndecodableMessage:
 UNDECODABLE_MESSAGE = _UndecodableMessage()
 """Value a decoder returns in place of a message it cannot decode, so that reading continues with the next message.
 
-:py:class:`~roboto.formats.mcap.McapReader` skips every message that decodes to it. The ROS 1, CDR, and msgpack
-decoders return it for a message whose schema has a field they do not support, and for every message on a channel
-whose schema they cannot parse.
+:py:class:`~roboto.formats.mcap.McapReader` skips every message that decodes to it. The ROS 1, CDR, protobuf, and
+msgpack decoders return it for a message whose schema has a field they do not support, and for every message on a
+channel whose schema they cannot parse.
 """
 
 
 class RosCdrCodecDecodeError(McapError):
-    """A ROS 1 or CDR message could not be decoded.
+    """A ROS 1, CDR, or protobuf message could not be decoded.
 
     Raised by the decoders that ``RosCdrCodecDecoderFactory.decoder_for`` returns, for any failure other than a field
     the decoder does not support, which skips the message instead. It surfaces from
@@ -51,10 +53,11 @@ class RosCdrCodecDecodeError(McapError):
 
 
 class RosCdrCodecDecoderFactory(McapDecoderFactory):
-    """Decoder factory that decodes ROS 1 and CDR messages in MCAP files.
+    """Decoder factory that decodes ROS 1, CDR, and protobuf messages in MCAP files.
 
     It decodes channels whose message encoding is ``cdr`` and whose schema encoding is ``ros2msg``, ``ros2idl``, or
-    ``omgidl``, and channels whose message encoding is ``ros1`` and whose schema encoding is ``ros1msg``. Pass an
+    ``omgidl``, channels whose message encoding is ``ros1`` and whose schema encoding is ``ros1msg``, and channels
+    whose message and schema encodings are both ``protobuf``. Pass an
     instance to ``mcap.reader.make_reader`` in its ``decoder_factories``. Decoding runs in the Rust ``mcap_codec``
     extension, from the ``roboto-mcap-codec`` package, which parses each schema once.
 
@@ -67,6 +70,9 @@ class RosCdrCodecDecoderFactory(McapDecoderFactory):
     - ``Time`` and ``Duration``: a ``dict`` with the schema's own member names, ``sec`` and ``nanosec`` in ROS 2 and
       ``sec`` and ``nsec`` in ROS 1.
     - An absent ``@optional`` member: left out of the ``dict``.
+    - Protobuf: fields under their proto names; a ``bytes`` field as ``array.array('B')``; a ``map`` as a ``list`` of
+      ``{"key": ..., "value": ...}`` dicts; a field that tracks presence, such as a message field or a proto3
+      ``optional`` field, left out when the message does not carry it, and any other field present with its default.
 
     ``array.array`` is not JSON-serializable; convert one with its ``tolist()`` method before serializing. JSON
     channels decode through :py:class:`~roboto.formats.mcap.json_decoder_factory.JsonDecoderFactory` instead, which
@@ -119,6 +125,8 @@ class RosCdrCodecDecoderFactory(McapDecoderFactory):
             return schema_encoding in _CDR_SCHEMA_ENCODINGS
         if message_encoding == MessageEncoding.ROS1:
             return schema_encoding == _ROS1_SCHEMA_ENCODING
+        if message_encoding == _PROTOBUF_ENCODING:
+            return schema_encoding == _PROTOBUF_ENCODING
         return False
 
     def _build_decoder(self, message_encoding: str, schema: Schema) -> typing.Callable[[bytes], typing.Any]:
@@ -128,8 +136,9 @@ class RosCdrCodecDecoderFactory(McapDecoderFactory):
         schema encodings. The codec strips ``ros2idl`` framing and converts ``/`` to ``::`` in type names itself, so
         the schema passes to it unchanged.
         """
-        # Imported here so the Rust extension loads only when a ROS 1 or CDR schema is decoded. roboto-mcap-codec is a
-        # required dependency of the SDK, so this import fails only on a broken install, and the ImportError says why.
+        # Imported here so the Rust extension loads only when a ROS 1, CDR, or protobuf schema is decoded.
+        # roboto-mcap-codec is a required dependency of the SDK, so this import fails only on a broken install, and the
+        # ImportError says why.
         from mcap_codec import RosCdrCodec, UnsupportedMessage
 
         try:
@@ -176,8 +185,9 @@ class RosCdrCodecDecoderFactory(McapDecoderFactory):
 
 
 def make_ros_cdr_codec_decoder_factory() -> RosCdrCodecDecoderFactory:
-    """Build a decoder factory for ROS 1 and CDR messages, as ``RosCdrCodecDecoderFactory`` describes.
+    """Build a decoder factory for ROS 1, CDR, and protobuf messages, as ``RosCdrCodecDecoderFactory`` describes.
 
-    :py:class:`~roboto.formats.mcap.McapReader` decodes ROS 1 and CDR channels through it, so most code never calls it.
+    :py:class:`~roboto.formats.mcap.McapReader` decodes ROS 1, CDR, and protobuf channels through it, so most code never
+    calls it.
     """
     return RosCdrCodecDecoderFactory()

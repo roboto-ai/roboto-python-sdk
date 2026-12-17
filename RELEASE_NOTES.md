@@ -1,55 +1,23 @@
-# 0.69.0
+# 0.70.0
 ## Breaking Changes
-  - Every action version must declare its launch requirements: `CreateReleaseRequest.launch_requirements` is required, and `LaunchRequirements.output`, `egress` and `requires_gpu` have no defaults. `CreateReleaseRequest.requires_downloaded_inputs` and `CreateReleaseRequest.egress` are removed; use `LaunchRequirements.staged_inputs` and `LaunchRequirements.egress`. `ActionVersion.requires_downloaded_inputs` and `ActionVersion.egress` are deprecated read-only properties that read those requirements, and can no longer be set. `LaunchRequirements.payload` is deprecated and reads as `None`, since Roboto reads the payload from the executable.
-  - A version has no default output: `CreateReleaseRequest.output`, `ArtifactOutputTarget`, `DatasetOutputTarget` and `OutputTarget` are removed, and `ActionVersion.output` is a deprecated read-only property that reads `{"kind": "artifacts"}` under the `artifacts` output requirement and `None` otherwise. To collect outputs into a dataset, set `LaunchRequirements.output` to `OutputChannel.Dataset`.
-  - `ActionVersion.runners` replaces `ActionVersion.runner`, and lists the runners an invocation of the version may run on: `[Runner.Light, Runner.Container]` or `[Runner.Container]`. `ActionVersion.runner` is a deprecated read-only property that reads the first of them.
-  - `CreateReleaseRequest` raises `pydantic.ValidationError` when given `egress`, `requires_downloaded_inputs` or `output`; state them in `launch_requirements`.
-  - `GpuSpec` and `ComputeShape.gpu` are removed; a shape that names a GPU is refused. State a GPU need as `LaunchRequirements.requires_gpu`, which Roboto refuses when `True`, since it offers no GPU.
-  - API version 2026-12-02 is added, and a REST request that sends no `X-Roboto-Api-Version` header receives its shapes.
-  - This SDK release needs a Roboto deployment that knows API version 2026-12-02.
-  - When `roboto actions create` runs without an `action.json`, it defaults to `--egress deny_all`, so the action's code cannot reach the public internet unless you pass `--egress open`. It also requires no GPU, and its output requirement is `invocation_chooses` for an image and `artifacts` for a Python file.
-  - A release that leaves `egress` out gets no internet access, on any runner; state `egress: open` to keep it.
-  - A release that leaves `staged_inputs` (or `requires_downloaded_inputs`) out no longer has its inputs downloaded before its code starts on the container runner, including one from `roboto actions create --image` without `--staged-inputs`; state `staged_inputs: true` to keep that.
-  - Creating a trigger, enabling one, or changing its events or targets raises `RobotoInvalidRequestException` when the version its target names would refuse every invocation the trigger makes because of where its outputs go.
-  - A class that implements `NamespaceSource` without subclassing it must also implement `members_for_root`, which returns the records a root in `MEMBER_ROOTS`, such as `device`, holds for an event. To inherit a default that returns no records, subclass `NamespaceSource`.
+  - `get_data_as_df` on `Topic`, `MessagePath` and `Event` returns different column types for MCAP topics with ROS 1, ROS 2, IDL or protobuf messages. Numeric columns keep their recorded type, such as `uint8` or `float32`, instead of `int64` or `float64`; array cells are numpy arrays instead of lists; and columns follow the message schema's order. Cast narrow columns before arithmetic that can overflow, and test an array cell with `len(cell)` instead of `if cell:`.
 
 ## Features Added
-  - An `action.json` release can state `launch_requirements.output`, `egress`, `requires_gpu` and `staged_inputs`. `egress` and `requires_downloaded_inputs` beside `launch_requirements` are still read.
-  - `roboto actions create` and `roboto actions update` take `--output` (`dataset`, `artifacts`, `none` or `invocation_chooses`) and `--staged-inputs`. `--requires-downloaded-inputs` remains accepted as a deprecated spelling of `--staged-inputs`.
-  - `roboto actions create` and `roboto actions update` take `--can-host-python-actions` (`true` or `false`). With `true`, Roboto offers the release's image to Python actions; the image must have `python3` 3.9 or later on its `PATH`. `--image` or `--payload` sets it to `false` unless the flag is given too.
-  - `UploadDestinationType.Artifacts` and `UploadDestinationType.NoneCollected` let an invocation or trigger target keep its outputs as run artifacts or collect none; SDK 0.66 to 0.68 read them as `Unknown`.
-  - `roboto actions invoke` takes `--output` (`artifacts`, `none` or a dataset ID) to say where an invocation's outputs go; `roboto actions invoke-local` takes it to choose the limits Roboto would.
-  - With `OutputChannel.InvocationChooses`, an invocation may name a dataset for its outputs. One that names none uploads them into the dataset it runs on, else the one dataset its inputs name by ID, else keeps them as run artifacts.
-  - `ActionVersion.launch_requirements` is always present, and `CreateReleaseRequest` and `ActionVersion` have `can_host_python_actions`.
-  - Roboto raises `RobotoContradictoryActionVersionException` when a release contradicts itself, such as `launch_requirements.staged_inputs` set to `true` for a version that reads only sessions or topics. It raises `RobotoNoRunnerMeetsLaunchRequirementsException` when no runner in the deployment can meet the release's launch requirements. Both subclass `RobotoInvalidRequestException`.
-  - A condition of a trigger on `session.ingested` or `session_event.created` can test `session.device_ids` and `session.device_type_ids`, the IDs and device type IDs of the session's devices, with `CONTAINS` and `NOT_CONTAINS`.
-  - A trigger condition can read a device's record under `device.`, such as `device.device_type_id` and `device.custom_fields.<name>`: the dataset's device on a dataset event, the file's own device on a file event, and each of the session's devices on a session event. A condition that names `device.` holds when one device makes the whole condition true, so `device.` conditions joined by AND must hold on the same device. It does not fire when there is no device. A target template cannot name `device`.
-  - `MEMBER_ROOTS` names the roots, such as `device`, that may hold several records for one event. `PlatformEventDescriptor.member_roots` and `event_catalog_manifest` give those that each event type exposes.
-  - An invocation's file input can leave files out of the ones its path patterns select. `FileSelector` has `exclude_paths`, which takes gitignore-style patterns as `paths` does; `InvocationInput.from_dataset_file_paths` takes `exclude_paths`; and `roboto actions invoke` and `roboto actions invoke-local` take `--exclude-paths`, followed by one or more patterns. Exclusions require `paths` (`--file-path` on the command line): to leave files out of a whole dataset, select `**/*`.
+  - APIs marked `@experimental` are now called Beta. The notice that the decorator puts at the top of a docstring, which `help()` shows, opens with "**Beta**" where it said "**Experimental**". Anyone can use a Beta API, and it may change or be removed without notice. The decorator and the `roboto.experimental` package keep their names.
+  - The docstrings of `SubmitStructuredQueryRequest.include` and `SubmitStructuredQueryRequest.value_counts` call the fields Preview where they said "Experimental". Each field has an effect only for the organizations and users that Roboto has turned its feature on for.
+  - `Topic.get_data` and `Topic.get_data_as_df` read MCAP topics with protobuf messages.
+  - `HttpRangeReader` and `roboto.formats.mcap.open_for_window` take a `url_refresher`, which supplies a fresh URL when a signed URL expires.
+  - The `ROBOTO_MCAP_DECOMPRESSION_THREADS` environment variable sets how many threads decompress MCAP data during a read.
 
 ## Behavior Changes
-  - Roboto chooses the runner for each invocation. An invocation of a version that may run on the light runner runs on the container runner when it asks for more vCPU, memory or storage, states a timeout longer than the light runner allows, or uploads its outputs into a dataset.
-  - One version may run on `arm64` (light runner) for one invocation and on `x86_64` (container runner) for another.
-  - `roboto actions invoke-local` gives a Python action's run the limits of the runner Roboto would choose for the same invocation, `--dataset` included, judged by what the deployment's light runner offers.
-  - `roboto actions invoke-local` prints why when a Python action's run gets the container runner's limits.
-  - Roboto enforces launch requirements on every version of an action; before this release, it enforced them only on versions that ship Python code. An invocation that contradicts a version's launch requirements, or that no runner in the deployment can meet, raises `RobotoInvalidRequestException`. This applies to every SDK version.
-  - On every SDK version, Roboto raises `RobotoInvalidRequestException` when an invocation's `upload_destination` contradicts the version's `LaunchRequirements.output`. If the output requirement is `Artifacts` or `NoneCollected`, Roboto refuses any `upload_destination` except one that restates it; if it is `Dataset`, Roboto refuses an invocation that names no dataset, does not run on a dataset, and whose inputs name no dataset by ID. If an invocation's outputs would go into a dataset that the caller cannot add files to, including the dataset it runs on when it names no upload destination, Roboto raises `RobotoUnauthorizedException`.
-  - An invocation that names no upload destination and no dataset, and whose inputs are chosen by name or by a query that does more than match file IDs, keeps its outputs as run artifacts under `OutputChannel.InvocationChooses`; before, they were uploaded into its inputs' dataset.
-  - An invocation or trigger that states no timeout runs under the version's default timeout on every runner, and only a version with no default timeout uses the organization tier's default; before, a container action invoked over REST or by a trigger without a timeout used the tier default.
-  - Roboto refuses, with `RobotoInvalidRequestException`, a release from SDK 0.68 or earlier whose default output names a fixed dataset. To fix this, upgrade the SDK and set `LaunchRequirements.output` to `OutputChannel.Dataset`.
-  - Launch requirements an `action.json` release leaves out are filled: `output` is `invocation_chooses`, `egress` is `deny_all`, `staged_inputs` is `false`, and `requires_gpu` is `false`. A legacy (v1) `action.json`, and an SDK 0.66 release that names `substrate: "fargate"`, keep internet access and downloaded inputs.
-  - An `output` (default output) in an `action.json` release is dropped with a warning.
-  - A default output of artifacts, in an `action.json` release or from SDK 0.68 or earlier, becomes the `artifacts` output requirement when no output requirement is stated.
-  - `roboto actions invoke` sends storage only when `--storage` is given.
-  - In SDK 0.66 through 0.68, `roboto actions update` keeps the latest version's output requirement, and it keeps `can_host_python_actions` when the image is unchanged.
-  - Roboto raises `RobotoInvalidRequestException` for a version that ships Python code in an image no live version of a container action marks with `can_host_python_actions`, unless the action's latest version already runs its code in that image.
-  - A run's log ends with a "Run artifacts" block: how many output files it kept as run artifacts, the limits (10 files, 5 MB each, 20 MB in total), and each file not kept with the limit it exceeded.
-  - A version without internet access (`EgressPosture.DenyAll`) can run only images in Roboto's registry; a run whose image is in a public registry fails before its code starts.
-  - The `analytics` extra no longer installs `orjson`, which has unpatched security vulnerabilities. SDK 0.49.0 through 0.68.0 installed it to read JSON-encoded topic data faster; the SDK now uses `jiter` instead. The SDK's use of `orjson` could not run code, but a crafted JSON-encoded topic could return a value under the wrong field name. Upgrade with `pip install -U 'roboto[analytics]'`. We strongly encourage not using `orjson` in Roboto actions and other code that talks to Roboto.
-  - `Trigger.platform_event_samples` and `roboto triggers sample` list fewer variables: the ones a trigger author has no use for are left out.
+  - `Topic.get_data_as_df` reads MCAP topics with ROS 1, ROS 2, IDL or protobuf messages several times faster and in less memory.
+  - MCAP topic reads download data in parallel.
 
 ## Bugs Fixed
-  - `roboto actions create` exits with Roboto's error when the release's version number is already used, instead of succeeding without publishing.
-  - `roboto actions invoke-local` downloads a v2 or v3 release's inputs before the run exactly when the release states `launch_requirements.staged_inputs: true`, as Roboto does.
-  - `roboto actions invoke-local` limits a Python action's run on the container runner to the CPUs and memory Roboto would give it, rounded up to a size the container runner offers, instead of the release's exact shape.
+  - Long MCAP topic reads no longer fail when a signed download URL expires or a download breaks off.
+  - `roboto.experimental.topics.Topic.get_data_as_record_batches` (beta) returns correct values for JSON integers beyond 64 bits and for some XCDR2-encoded messages.
+  - `Topic.get_data` and `Topic.get_data_as_df` return the columns of a Parquet topic in the file's order, instead of an order that could change between reads.
+  - `HttpRangeReader` errors and logs no longer include a signed URL's signature.
+  - File uploads, downloads and `HttpRangeReader` reads wait as long as a server's `Retry-After` asks, for up to 15 minutes, instead of failing after a few retries.
+  - `HttpRangeReader`s in one process share up to 32 connections per host and keep them open between files.
 

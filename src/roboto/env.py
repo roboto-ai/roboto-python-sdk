@@ -13,6 +13,7 @@ import pydantic
 import pydantic_settings
 
 from .compat import StrEnum
+from .logging import default_logger
 from .sentinels import NotSet, NotSetType
 
 ROBOTO_ENV_VAR_PREFIX = "ROBOTO_"
@@ -133,6 +134,12 @@ class RobotoEnvKey(StrEnum):
 
     The action applies it; :py:attr:`~roboto.action_runtime.InvocationContext.log_level` reads it."""
 
+    McapDecompressionThreads = f"{ROBOTO_ENV_VAR_PREFIX}MCAP_DECOMPRESSION_THREADS"
+    """Number of threads that decompress MCAP chunks ahead of the one being decoded, from 0 to 64.
+
+    Read each time a read opens an MCAP file. Unset or empty uses 2, and ``0`` turns read-ahead off. Any other value
+    uses 2 and logs a warning. The rows read are the same for every value; only speed and memory use change."""
+
     OrgId = f"{ROBOTO_ENV_VAR_PREFIX}ORG_ID"
     """ID of the organization to act in.
 
@@ -191,6 +198,43 @@ class RobotoEnvKey(StrEnum):
             param_name: Name of the action parameter.
         """
         return f"{ROBOTO_ENV_VAR_PREFIX}SECRET_{param_name}"
+
+
+DEFAULT_MCAP_DECOMPRESSION_THREADS = 2
+"""Number of MCAP decompression threads when ``ROBOTO_MCAP_DECOMPRESSION_THREADS`` is unset, empty or invalid."""
+
+MAX_MCAP_DECOMPRESSION_THREADS = 64
+"""Largest number of MCAP decompression threads the codec accepts."""
+
+
+def mcap_decompression_threads() -> int:
+    """Return the number of threads that decompress MCAP chunks ahead, from ``ROBOTO_MCAP_DECOMPRESSION_THREADS``.
+
+    The SDK's own code calls it each time a read opens an MCAP file; to set the number of threads, set
+    ``ROBOTO_MCAP_DECOMPRESSION_THREADS``.
+
+    Reads the environment at call time. Unset or empty returns ``DEFAULT_MCAP_DECOMPRESSION_THREADS``. A value that is
+    not an integer from 0 to ``MAX_MCAP_DECOMPRESSION_THREADS`` also returns the default, and logs a warning naming the
+    variable and the value.
+    """
+    raw = os.environ.get(RobotoEnvKey.McapDecompressionThreads.value, "").strip()
+    if not raw:
+        return DEFAULT_MCAP_DECOMPRESSION_THREADS
+    try:
+        threads = int(raw)
+    except ValueError:
+        pass
+    else:
+        if 0 <= threads <= MAX_MCAP_DECOMPRESSION_THREADS:
+            return threads
+    default_logger().warning(
+        "%s=%r is not an integer from 0 to %d; using %d.",
+        RobotoEnvKey.McapDecompressionThreads.value,
+        raw,
+        MAX_MCAP_DECOMPRESSION_THREADS,
+        DEFAULT_MCAP_DECOMPRESSION_THREADS,
+    )
+    return DEFAULT_MCAP_DECOMPRESSION_THREADS
 
 
 _roboto_env_instance: typing.Optional["RobotoEnv"] = None

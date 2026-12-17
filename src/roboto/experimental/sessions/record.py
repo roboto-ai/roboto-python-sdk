@@ -253,8 +253,8 @@ class SkippedIngestionFile(pydantic.BaseModel):
 class SessionIngestionStatus(pydantic.BaseModel):
     """Response body of :py:meth:`~roboto.experimental.sessions.Session.ingestion_status`.
 
-    Ingestion state of a session, with the files it still waits for. Also carried in
-    ``SkipWaitingResponse.ingestion``. Files deleted from Roboto are left out of every list and count.
+    Ingestion state of a session, with the files it still waits for. Files deleted from Roboto are left out of every
+    list and count.
     """
 
     session_id: str

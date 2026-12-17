@@ -74,7 +74,7 @@
 //     "regex~=2026.6",
 //     "requests~=2.32.2",
 //     "rich~=14.2",
-//     "roboto-mcap-codec<0.4,>=0.3",
+//     "roboto-mcap-codec<0.7,>=0.6.0",
 //     "ruff>=0.8.0",
 //     "slack-bolt~=1.30",
 //     "slack-sdk~=3.33",
@@ -7117,33 +7117,33 @@
           "artifacts": [
             {
               "algorithm": "sha256",
-              "hash": "0a4e7bf878c312f490dd99cd4852b4c4252673b6d5e543c857b987d2aa7d3543",
-              "url": "https://files.pythonhosted.org/packages/ce/a5/74355127705d26c154f4e5a78c9c8b08719ffd0b17c383ae3475211e014c/roboto_mcap_codec-0.3.0-cp310-abi3-musllinux_1_2_x86_64.whl"
+              "hash": "fb5e67781d77aa6168db6b1aba7690e4de1642e2ec4fae92baf890f81f1d189e",
+              "url": "https://files.pythonhosted.org/packages/2c/95/44913f1b1a9844cdb4d7c7c31811010198446931738a674cd5c870f262d7/roboto_mcap_codec-0.6.0-cp310-abi3-musllinux_1_2_x86_64.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "5acf407be7557ceaed57bf18eb61cfd364088a22171c5bf4368177d50677d072",
-              "url": "https://files.pythonhosted.org/packages/34/3c/6f12e08426e805357763dab0c9eafba7779b5b98b399172653d337b65d68/roboto_mcap_codec-0.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+              "hash": "f5971f2801c7c26195d2e81b0e6e6fe7e9f8bffdf9a62da8d50c29962f32adcd",
+              "url": "https://files.pythonhosted.org/packages/05/dd/2383e97a4d24320fd8413d22e7c95c0700fdceb646fb743cf26e5d6b7d1e/roboto_mcap_codec-0.6.0-cp310-abi3-macosx_10_12_x86_64.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "024a287e85c05f6e0e949a5b06107e343527ab1e2ba4bf15d0fd00a275831819",
-              "url": "https://files.pythonhosted.org/packages/52/fa/ebf4a9269eb0c38666a878e0636eec1cde09c890a4f8ee0c12a7c03cc418/roboto_mcap_codec-0.3.0-cp310-abi3-macosx_10_12_x86_64.whl"
+              "hash": "f2a79680d572058f73edfcae9fa2ad659cf1ea415750909e8ad6317f87a79681",
+              "url": "https://files.pythonhosted.org/packages/7c/a3/47ba2b1c61e11021845e8bdc5bf264dbca142ed3570f65b3ad39f8cfab7c/roboto_mcap_codec-0.6.0-cp310-abi3-macosx_11_0_arm64.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "2883454eb347ea59aec17979e163b230760769fc40956a6704cb70c8f4b2067a",
-              "url": "https://files.pythonhosted.org/packages/64/89/53baf56ee7ef76db8957d5068f22360e8dadf771ef44b92bdddbe1acc6a3/roboto_mcap_codec-0.3.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
+              "hash": "e00b43ec8552a8c50d9d41ef440fe90a8afba0e652592f18e29b997e6ad6e238",
+              "url": "https://files.pythonhosted.org/packages/42/4b/ab8d406dc2f5fa3d50a522cfceb362d86d0c4800e77985c551845e729717/roboto_mcap_codec-0.6.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "b65afcf8462a6b2612032975a2d2916c899dad31f5c430ac9e75345bd4e9374f",
-              "url": "https://files.pythonhosted.org/packages/c2/02/68c50fd7a55338418ef50c03fdd7b71dadd884f81e3e930772c39ea125c5/roboto_mcap_codec-0.3.0-cp310-abi3-macosx_11_0_arm64.whl"
+              "hash": "e09f2c77b52c2d181bc933fcfa45a8b1a4ca6078f2746ed609d0858d5c97719f",
+              "url": "https://files.pythonhosted.org/packages/e9/41/200153e83130bec7bf84a128263e0de6e286a86f53a9b49b27cb0a26565c/roboto_mcap_codec-0.6.0-cp310-abi3-musllinux_1_2_aarch64.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "7c09cd86a464b09a14a125abd60bab07865b47f8278dea901fc2f112535435c2",
-              "url": "https://files.pythonhosted.org/packages/de/6c/ef44006b44745fb69dd579516556dfccdbf8f5002344475585142820a54a/roboto_mcap_codec-0.3.0-cp310-abi3-musllinux_1_2_aarch64.whl"
+              "hash": "deee65926c81c83ec774c612589be4394471d9c93f058e546b85fae6d6aaf6f7",
+              "url": "https://files.pythonhosted.org/packages/3c/db/5dcc09790bf942ae457f875a63efcb772221f811cf86de58cc0bac73ca23/roboto_mcap_codec-0.6.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
             }
           ],
           "project_name": "roboto-mcap-codec",
@@ -7151,7 +7151,7 @@
             "pyarrow>=20; (platform_machine != \"ARM64\" and extra == \"pyarrow\") or (sys_platform != \"win32\" and extra == \"pyarrow\")"
           ],
           "requires_python": ">=3.10",
-          "version": "0.3.0"
+          "version": "0.6.0"
         },
         {
           "artifacts": [
@@ -9246,7 +9246,7 @@
     "regex~=2026.6",
     "requests~=2.32.2",
     "rich~=14.2",
-    "roboto-mcap-codec<0.4,>=0.3",
+    "roboto-mcap-codec<0.7,>=0.6.0",
     "ruff>=0.8.0",
     "slack-bolt~=1.30",
     "slack-sdk~=3.33",

@@ -441,7 +441,7 @@ class QueryMetricsRequest(pydantic.BaseModel):
     """Name of the metric definition to read, or ``None`` when ``names`` selects the metrics instead."""
 
     names: typing.Optional[list[str]] = None
-    """Experimental, and may change or be removed without notice.
+    """Beta, and may change or be removed without notice.
 
     Names of the metric definitions to read together as one paginated result. Each returned ``MetricRecord`` carries
     its own ``name`` and ``metric_id``, which tell the data points of different metrics apart. A list of one name

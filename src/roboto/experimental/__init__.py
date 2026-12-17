@@ -4,7 +4,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Experimental Roboto APIs, whose shape and behavior may change before they become stable.
+"""Beta Roboto APIs, whose shape and behavior may change before they become stable.
 
 This package exports nothing: import from its subpackages, such as :py:mod:`~roboto.experimental.sessions` and
 :py:mod:`~roboto.experimental.ingest`. Use these APIs to evaluate a feature and give feedback, not in long-lived

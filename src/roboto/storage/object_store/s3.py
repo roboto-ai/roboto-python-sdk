@@ -21,6 +21,7 @@ import botocore.config
 import botocore.credentials
 import botocore.session
 
+from .._retry_after import RetryAfterWaits
 from .object_store import (
     CredentialProvider,
     Credentials,
@@ -68,7 +69,10 @@ class S3Store(ObjectStore):
 
         :py:meth:`~roboto.storage.object_store.StoreRegistry.get_store_for_uri` builds stores for ``s3://`` URIs
         through it, so most code never calls it. The store transfers on up to twice as many threads as the machine
-        has CPUs, and at least 10. When the first credentials set ``send_requests_to``, the store sends each request
+        has CPUs, and at least 10. A request that S3, or the server it is sent to, answers 413, 429 or 503 with a
+        ``Retry-After`` header is sent again after the number of seconds in the header, for up to 15 minutes from the
+        first such answer; other failures are retried as botocore retries them. When the first credentials set
+        ``send_requests_to``, the store sends each request
         to the URL of the credentials that signed it, as :py:attr:`~roboto.storage.RobotoCredentials.send_requests_to`
         describes, and a request signed with credentials older than the two most recent raises ``RuntimeError`` when
         it is sent.
@@ -119,7 +123,9 @@ class S3Store(ObjectStore):
 
         transfer_config = boto3.s3.transfer.TransferConfig(use_threads=True, max_concurrency=max_concurrency)
 
-        return cls(s3_client, transfer_config=transfer_config)
+        store = cls(s3_client, transfer_config=transfer_config)
+        _wait_as_retry_after_asks(s3_client, stop=store.__interrupted)
+        return store
 
     def __init__(
         self,
@@ -128,11 +134,16 @@ class S3Store(ObjectStore):
     ):
         config = transfer_config or boto3.s3.transfer.TransferConfig()
         self.__transfer_manager = boto3.s3.transfer.create_transfer_manager(s3_client, config)
+        self.__interrupted = threading.Event()
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        # Leaving on KeyboardInterrupt or SystemExit ends every wait for a Retry-After at once, so the transfers in
+        # flight end as soon as botocore's own retries do, and the shutdown below does not hold the process for them.
+        if exc_type is not None and not issubclass(exc_type, Exception):
+            self.__interrupted.set()
         self.__transfer_manager.shutdown()
 
     def put(
@@ -257,3 +268,36 @@ def _send_requests_to(s3_client: botocore.client.BaseClient, base_urls: _RecentS
 
     # botocore emits before-send after it has signed the request, so the signature covers the S3 URL.
     s3_client.meta.events.register("before-send.s3", replace_url)
+
+
+# Key of a request's botocore context that holds the request's RetryAfterWaits across its attempts.
+_RETRY_AFTER_WAITS = "roboto_retry_after_waits"
+
+
+def _wait_as_retry_after_asks(s3_client: botocore.client.BaseClient, stop: threading.Event) -> None:
+    """Make ``s3_client`` send a request again after each 413, 429 or 503 answer with a ``Retry-After`` header.
+
+    Every operation of the client is covered: ``PutObject``, the multipart calls and ``GetObject`` alike. The request
+    is sent again after the number of seconds the header asks, for up to 15 minutes from the first such answer to the
+    request (``RetryAfterWaits``). botocore rewinds the body and signs the request again, with the current credentials,
+    before each attempt. An answer without the header, a network error, and an answer after the 15 minutes are left
+    to botocore's own retries. Those count every attempt, so by then they usually have none left, and the error
+    surfaces.
+    """
+
+    def retry_delay_s(
+        response: typing.Optional[tuple[typing.Any, typing.Any]],
+        request_dict: dict[str, typing.Any],
+        **kwargs: typing.Any,
+    ) -> typing.Optional[float]:
+        if response is None:
+            return None
+        http_response = response[0]
+        waits = request_dict["context"].setdefault(_RETRY_AFTER_WAITS, RetryAfterWaits(stop))
+        # botocore sleeps for the first delay any handler returns, so this one waits itself, where it can be stopped,
+        # and returns no delay. A None leaves the decision to the handlers after it.
+        return 0 if waits.wait(http_response.status_code, http_response.headers) else None
+
+    # Registered first, so that botocore sends the request again whatever its own retry handler, which runs after this
+    # one, decides.
+    s3_client.meta.events.register_first("needs-retry.s3", retry_delay_s)

@@ -119,16 +119,11 @@ class Session:
         >>> for topic in session.list_topics():
         ...     print(topic.name)
 
-        Read one topic's data in a session as a DataFrame, then print the maximum of each field of every topic the
-        session holds data of. Both read only the session's files, and only the part of each file that the session
-        holds:
+        Read one topic's data in a session as a DataFrame. The read covers only the session's files, and only the
+        part of each file that the session holds:
 
         >>> session = Session.from_id("se_12345")
         >>> df = session.get_topic("/imu").get_data_as_df(fields_include=[("accel", "x")])
-        >>> for topic in session.list_topics():
-        ...     stats = session.get_topic_stats(topic.topic_id)
-        ...     for field in stats.fields:
-        ...         print(topic.name, ".".join(field.path), field.stats.get("max"))
     """
 
     __roboto_client: RobotoClient

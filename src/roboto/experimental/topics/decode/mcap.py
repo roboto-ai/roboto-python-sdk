@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import collections.abc
+import functools
 import typing
 
 from ....compat import import_optional_dependency
 from ....domain.topics.record import FieldPath
+from ....env import mcap_decompression_threads
 from ....exceptions import (
     ReadPlanExecutionErrorKind,
     RobotoInternalException,
@@ -46,8 +48,9 @@ class McapFileDecoder(FileDecoder):
     reads the fields the group supplies, keeps only the rows at the positions of the partition's ``data_range`` when it
     has one, adds the partition's ``time_offset_ns`` to each timestamp, and keeps the rows in the window.
 
-    Opening the decoder reads the file's summary. The first batch then waits until every chunk that holds the topic's
-    messages is downloaded; for a log-time timestamp, only the chunks whose log times can fall in the window.
+    Opening the decoder reads the file's summary. Iterating ``batches`` then downloads the chunks that hold the topic's
+    messages, for a log-time timestamp only those whose log times can fall in the window, in parallel ahead of the
+    cursor's reads, holding a bounded number of their bytes at a time.
 
     Iterating ``batches`` raises :py:class:`~roboto.exceptions.RobotoReadPlanExecutionException` with kind
     :py:attr:`~roboto.exceptions.ReadPlanExecutionErrorKind.INVALID_TIMESTAMP` at the first row whose timestamp has no
@@ -90,7 +93,14 @@ class McapFileDecoder(FileDecoder):
         self.__group = group
         self.__partition = partition
         timestamp = _timestamp_source(partition)
-        self.__http_reader = HttpRangeReader(params.signed_url_resolver(group.object))
+        self.__http_reader = HttpRangeReader(
+            params.signed_url_resolver(group.object),
+            url_refresher=(
+                functools.partial(params.refresh_signed_url, group.object)
+                if params.refresh_signed_url is not None
+                else None
+            ),
+        )
 
         def read_bytes(offset: int, length: int) -> bytes:
             self.__http_reader.seek(offset)
@@ -108,6 +118,11 @@ class McapFileDecoder(FileDecoder):
                 timestamp_offset_ns=partition.time_offset_ns,
                 timestamp_column_base=TIMESTAMP_FIELD_NAME,
                 row_number_column_base=ROW_NUMBER_FIELD_NAME,
+                # Threads decompress the next chunks while this thread decodes one. The cursor then calls read_bytes
+                # for those chunks sooner, but still from one thread at a time, as HttpRangeReader requires, and once
+                # per chunk in chunk_ranges order, so the stream that batches() starts serves each read from bytes it
+                # downloaded ahead.
+                decompression_threads=mcap_decompression_threads(),
             )
         except mcap_codec.CodecError as exc:
             self.__http_reader.close()
@@ -127,14 +142,21 @@ class McapFileDecoder(FileDecoder):
     def value_fields(self) -> list["pyarrow.Field"]:
         return list(self.__value_fields)
 
+    @property
+    def downloaded_bytes(self) -> int:
+        """Number of bytes of the file the decoder has downloaded.
+
+        :py:attr:`~roboto.storage.HttpRangeReader.downloaded_bytes` says how they are counted.
+        """
+        return self.__http_reader.downloaded_bytes
+
     def batches(self) -> collections.abc.Iterator["pyarrow.RecordBatch"]:
         import mcap_codec
 
-        # Download exactly the Chunk records the cursor will read, so the reader answers its reads from memory.
+        # Download exactly the Chunk records the cursor will read, in the order it reads them, ahead of its reads.
         # Without this, a read the reader's cache cannot serve fetches 8 MiB from its position, which can include
         # chunks the cursor skips.
-        for offset, length in self.__cursor.chunk_ranges:
-            self.__http_reader.prefetch_range(offset, offset + length - 1)
+        self.__http_reader.stream_ranges(self.__cursor.chunk_ranges)
         try:
             yield from self.__cursor
         except mcap_codec.CodecError as exc:

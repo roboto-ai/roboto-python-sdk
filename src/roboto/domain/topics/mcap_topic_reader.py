@@ -7,15 +7,19 @@
 from __future__ import annotations
 
 import collections.abc
+import functools
 import logging
 import typing
 
 from ...association import AssociationType
 from ...compat import import_optional_dependency
-from ...formats.mcap import McapReader, open_for_window
+from ...compat.memory import LARGE_READ_BYTES, release_freed_memory
+from ...formats.mcap import McapReader
+from ...formats.mcap._prefetch import prefetch_window
 from ...http import RobotoClient
 from ...logging import default_logger
 from ...storage import HttpRangeReader, as_io_bytes
+from .mcap_arrow_frame import read_frame
 from .record import (
     MessagePathRepresentationMapping,
     RepresentationStorageFormat,
@@ -83,7 +87,8 @@ class McapTopicReader(TopicReader):
         roboto_client: Client to make requests to Roboto with, to fetch each file's signed URL from
             ``v1/files/{file_id}/signed-url``. Ignored when ``signed_url_resolver`` is given.
         signed_url_resolver: Callable that returns a signed download URL for a file ID. Takes precedence over
-            ``roboto_client``.
+            ``roboto_client``. Called again for a file whose URL expires during a read; a resolver that returns the
+            same URL again makes the read raise :py:class:`~roboto.storage.SignedUrlExpiredError`.
 
     Raises:
         ValueError: Neither ``roboto_client`` nor ``signed_url_resolver`` is given.
@@ -150,60 +155,13 @@ class McapTopicReader(TopicReader):
             RobotoInternalException: ``topic_name`` is given and a file's summary lists no channel on that topic.
                 It surfaces on the first iteration.
         """
-        http_readers: list[HttpRangeReader] = []
-        mcap_readers: list[McapReader] = []
-
+        http_readers = _HttpReaderPool(self.__signed_url_resolver)
         try:
-            for message_path_repr_map in message_paths_to_representations:
-                representation = message_path_repr_map.representation
-                association = representation.association
-
-                if association.association_type != AssociationType.File:
-                    logger.warning(
-                        "Unable to get data for message paths %r (not a file association)",
-                        [record.message_path for record in message_path_repr_map.message_paths],
-                    )
-                    continue
-
-                file_id = association.association_id
-                signed_url = self.__signed_url_resolver(file_id)
-
-                http_reader = open_for_window(
-                    signed_url, start_time=start_time, end_time=end_time, topic_name=topic_name
-                )
-                http_readers.append(http_reader)
-
-                mcap_reader = McapReader(
-                    stream=as_io_bytes(http_reader),
-                    fields=[record.to_field_selection() for record in message_path_repr_map.message_paths],
-                    start_time=start_time,
-                    end_time=end_time,
-                    topic_name=topic_name,
-                )
-                mcap_readers.append(mcap_reader)
-
-            if logger.isEnabledFor(logging.DEBUG):
-                for reader in mcap_readers:
-                    logger.debug(
-                        "Reader will pick %r fields from data",
-                        reader.field_paths,
-                    )
-
-            while any(reader.has_next for reader in mcap_readers):
-                full_record: dict[str, typing.Any] = {}
-                log_time = min(reader.next_envelope_timestamp.log_time for reader in mcap_readers)
-                for reader in mcap_readers:
-                    if reader.next_message_is_time_aligned(log_time):
-                        decoded_message = reader.next()
-                        if decoded_message is None:
-                            continue
-                        _merge_into(full_record, decoded_message.to_dict())
-
-                yield log_time, full_record
-
+            yield from self.__merged_records(
+                list(message_paths_to_representations), start_time, end_time, topic_name, http_readers
+            )
         finally:
-            for http_reader in http_readers:
-                http_reader.close()
+            http_readers.close()
 
     def get_data_as_df(
         self,
@@ -212,11 +170,14 @@ class McapTopicReader(TopicReader):
         end_time: typing.Optional[int] = None,
         timestamp_message_path_representation_mapping: typing.Optional[MessagePathRepresentationMapping] = None,
     ) -> tuple[pandas.Series, pandas.DataFrame]:
-        """Fetch this reader's records as a series of log times and a data frame of records.
+        """Fetch the mappings' data as a series of log times and a data frame with one row per log time.
 
-        The records are the ones ``get_data`` yields.
-        Reads every channel of each file. Nested fields become columns with dot-delimited names, such as
-        ``pose.position.x``.
+        Reads every channel of each file. Reads the files as Arrow columns, with the columns, dtypes and cells
+        :py:func:`~roboto.domain.topics.mcap_arrow_frame.read_frame` describes. When ``read_frame`` cannot read
+        them, flattens the records ``get_data`` yields with ``pandas.json_normalize`` instead, over the same open
+        readers; chunks ``read_frame`` had already read are downloaded again. Either way nested fields become columns
+        with dot-delimited names, such as ``pose.position.x``, and rows merge the files' messages by log time as
+        ``get_data`` does.
 
         Args:
             message_paths_to_representations: Message paths to read, as for ``get_data``.
@@ -234,14 +195,100 @@ class McapTopicReader(TopicReader):
             ImportError: The ``roboto[analytics]`` extra is not installed.
         """
         pd = import_optional_dependency("pandas", "analytics")
-        timestamps = []
-        data = []
-        for timestamp, record in self.get_data(
-            message_paths_to_representations=message_paths_to_representations,
-            start_time=start_time,
-            end_time=end_time,
-        ):
-            timestamps.append(timestamp)
-            data.append(record)
+        mappings = list(message_paths_to_representations)
+        http_readers = _HttpReaderPool(self.__signed_url_resolver)
+        try:
+            frame = read_frame(mappings, http_readers.get, start_time=start_time, end_time=end_time)
+            if frame is not None:
+                return frame
+            records = list(self.__merged_records(mappings, start_time, end_time, None, http_readers))
+        finally:
+            http_readers.close()
 
-        return pd.Series(timestamps), pd.json_normalize(data=data)
+        return pd.Series([log_time for log_time, _ in records]), pd.json_normalize(
+            data=[record for _, record in records]
+        )
+
+    def __merged_records(
+        self,
+        mappings: list[MessagePathRepresentationMapping],
+        start_time: typing.Optional[int],
+        end_time: typing.Optional[int],
+        topic_name: typing.Optional[str],
+        http_readers: _HttpReaderPool,
+    ) -> collections.abc.Generator[tuple[Timestamp, dict[str, typing.Any]], None, None]:
+        """Yield the merged records ``get_data`` describes, reading each mapping's file through ``http_readers``."""
+        mcap_readers: list[McapReader] = []
+        for index, message_path_repr_map in enumerate(mappings):
+            association = message_path_repr_map.representation.association
+
+            if association.association_type != AssociationType.File:
+                logger.warning(
+                    "Unable to get data for message paths %r (not a file association)",
+                    [record.message_path for record in message_path_repr_map.message_paths],
+                )
+                continue
+
+            http_reader = http_readers.get(index, association.association_id)
+            prefetch_window(http_reader, start_time=start_time, end_time=end_time, topic_name=topic_name)
+            mcap_readers.append(
+                McapReader(
+                    stream=as_io_bytes(http_reader),
+                    fields=[record.to_field_selection() for record in message_path_repr_map.message_paths],
+                    start_time=start_time,
+                    end_time=end_time,
+                    topic_name=topic_name,
+                )
+            )
+
+        if logger.isEnabledFor(logging.DEBUG):
+            for reader in mcap_readers:
+                logger.debug(
+                    "Reader will pick %r fields from data",
+                    reader.field_paths,
+                )
+
+        while any(reader.has_next for reader in mcap_readers):
+            full_record: dict[str, typing.Any] = {}
+            log_time = min(reader.next_envelope_timestamp.log_time for reader in mcap_readers)
+            for reader in mcap_readers:
+                if reader.next_message_is_time_aligned(log_time):
+                    decoded_message = reader.next()
+                    if decoded_message is None:
+                        continue
+                    _merge_into(full_record, decoded_message.to_dict())
+
+            yield log_time, full_record
+
+
+class _HttpReaderPool:
+    """The open ``HttpRangeReader`` of each mapping of one read, so that a second pass over a file reuses its reader.
+
+    The second pass sends no opening requests and reads the summary from the reader's cache; chunks the first pass
+    streamed are downloaded again.
+
+    Keyed by the mapping's position, not its file: two mappings of one file each get a reader, since readers keep a
+    position and two MCAP readers cannot share one.
+    """
+
+    def __init__(self, signed_url_resolver: SignedUrlResolver):
+        self.__signed_url_resolver = signed_url_resolver
+        self.__readers: dict[int, HttpRangeReader] = {}
+
+    def get(self, index: int, file_id: str) -> HttpRangeReader:
+        """Return the reader of the mapping at ``index``, which stores its data in file ``file_id``, opening it once."""
+        reader = self.__readers.get(index)
+        if reader is None:
+            reader = HttpRangeReader(
+                self.__signed_url_resolver(file_id),
+                url_refresher=functools.partial(self.__signed_url_resolver, file_id),
+            )
+            self.__readers[index] = reader
+        return reader
+
+    def close(self) -> None:
+        """Close every reader, then return freed memory to the operating system after a large read."""
+        for reader in self.__readers.values():
+            reader.close()
+        if sum(reader.downloaded_bytes for reader in self.__readers.values()) >= LARGE_READ_BYTES:
+            release_freed_memory()

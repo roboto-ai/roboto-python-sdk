@@ -960,6 +960,9 @@ class Topic:
         ``angular_velocity.x``. The index, named ``_index``, is a UTC ``pandas.DatetimeIndex`` of each message's
         timestamp.
 
+        For a topic stored in MCAP, background threads decompress chunks ahead of the one being decoded; the
+        environment variable ``ROBOTO_MCAP_DECOMPRESSION_THREADS`` sets how many (default 2, and ``0`` turns it off).
+
         Args:
             message_paths_include: Message paths to include. ``None`` includes every message path.
             message_paths_exclude: Message paths to leave out. ``None`` leaves out none.
@@ -975,11 +978,26 @@ class Topic:
             ImportError: The ``roboto[analytics]`` extra is not installed.
 
         Note:
-            An array-typed message path, such as a ``float32[3]`` acceleration, becomes one column whose values are
-            lists. Its elements are not message paths, so neither a column nor ``message_paths_include`` or
-            ``message_paths_exclude`` can name one. Select the array's path and unpack the column, as in the last
-            example. ``numpy.stack`` needs every row to have the same length, so process a variable-length array, such
-            as a point cloud, row by row, for example with ``df[column].map(...)``.
+            Columns and their types depend on how the topic is stored:
+
+            - MCAP with ROS 1, ROS 2, OMG IDL or protobuf messages: columns follow the message schema, nested fields
+              in place of their struct, and keep the field's recorded type (``uint8``, ``int16``, ``float32``...).
+              An integer column with a missing value becomes ``float64`` with ``NaN``, and a boolean one ``object``
+              with ``None``. A selected field no message in the time range carries is a column of missing values.
+              Each cell of an array-typed message path is a numpy array; an array of structs holds dicts.
+            - MCAP with JSON or MessagePack messages, or MCAP files the SDK cannot read as columns, such as files
+              without a chunk index or with several channels: integer columns are ``int64`` (``uint64`` for a value
+              above the ``int64`` range, ``float64`` with a missing value) and float columns ``float64``. Columns
+              that are not nested come first, then nested ones, in the order the topic's message paths list them.
+              Each cell of an array-typed message path is a list, or an ``array.array`` for numbers, and a field no
+              message carries has no column.
+            - Parquet: the file's columns and their types.
+
+            An array-typed message path, such as a ``float32[3]`` acceleration, becomes one column. Its elements are
+            not message paths, so neither a column nor ``message_paths_include`` or ``message_paths_exclude`` can name
+            one. Select the array's path and unpack the column, as in the last example. ``numpy.stack`` needs every row
+            to have the same length, so process a variable-length array, such as a point cloud, row by row, for
+            example with ``df[column].map(...)``.
 
         Examples:
             Read every message:
@@ -995,7 +1013,8 @@ class Topic:
             ...     message_paths_exclude=["angular_velocity.z"],
             ... )
 
-            Unpack a fixed-length array message path, a column of lists, into a numpy array of shape ``(N, 3)``:
+            Unpack a fixed-length array message path, a column of one array or list per row, into a numpy array of
+            shape ``(N, 3)``:
 
             >>> import numpy as np
             >>> df_accel = topic.get_data_as_df(message_paths_include=["acceleration"])

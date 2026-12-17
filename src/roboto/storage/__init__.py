@@ -26,7 +26,12 @@ from .cache import CachePolicy
 from .credentials import RobotoCredentials
 from .download_session import DownloadableFile
 from .file_service import FileService
-from .http_range_reader import HttpRangeReader, as_io_bytes
+from .http_range_reader import (
+    HttpRangeReader,
+    HttpServerError,
+    SignedUrlExpiredError,
+    as_io_bytes,
+)
 from .sparse_buffer import SparseBuffer
 
 __all__ = (
@@ -39,9 +44,11 @@ __all__ = (
     "DownloadableFile",
     "FileService",
     "HttpRangeReader",
+    "HttpServerError",
     "ReportUploadProgressRequest",
     "ReportUploadProgressResponseItem",
     "RobotoCredentials",
+    "SignedUrlExpiredError",
     "SparseBuffer",
     "as_io_bytes",
 )

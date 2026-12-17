@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import collections.abc
 import concurrent.futures
+import contextlib
 import pathlib
 import typing
 
 import pydantic
 
 from ...compat import import_optional_dependency
+from ...compat.memory import LARGE_READ_BYTES, release_freed_memory
 from ...config import resolve_cache_dir
 from ...domain.topics import (
     RepresentationStorageFormat,
@@ -31,9 +33,12 @@ from ...time import Time, to_epoch_nanoseconds
 from . import batch_transforms, plan_execution
 from .decode import (
     FileDecodeParams,
+    FileDecoder,
+    ScanTaskGroup,
     cached_parquet_name,
     make_file_decoder_opener,
 )
+from .decode.mcap import McapFileDecoder
 from .named_array import named_array_type
 from .operations import (
     FieldAddress,
@@ -41,7 +46,7 @@ from .operations import (
     RepresentationPreference,
     SetTopicUnixOffsetRequest,
 )
-from .read_plan import ReadPlan, ReadPlanObjectRef
+from .read_plan import ReadPlan, ReadPlanObjectRef, ReadPlanPartition, TimeWindow
 
 if typing.TYPE_CHECKING:
     import pandas  # pants: no-infer-dep
@@ -523,6 +528,12 @@ class Topic:
         partitions have no stored representation this read can use, the read skips them, and one
         ``UnreadableTopicPartitionsWarning`` names them before any batch is yielded.
 
+        When the signed download URL of an MCAP file expires while the read takes data from it, the read fetches a
+        fresh URL for the file and goes on.
+
+        Background threads decompress the chunks of an MCAP file ahead of the one being decoded; the environment
+        variable ``ROBOTO_MCAP_DECOMPRESSION_THREADS`` sets how many (default 2, and ``0`` turns it off).
+
         Nothing is requested or raised until iteration begins. The exceptions below surface on the first iteration,
         except that ``RobotoReadPlanExecutionException`` and ``RobotoInternalException`` can also surface during
         iteration, when a file is read.
@@ -656,27 +667,42 @@ class Topic:
         # Fetch the signed URLs of the files this read downloads all at once; each decoder waits only for its own
         # file's URL.
         url_executor, url_futures = self.__prefetch_signed_urls(plan, cache_policy, resolved_cache_dir)
+        mcap_decoders: list[McapFileDecoder] = []
         try:
 
             def signed_url_resolver(file: ReadPlanObjectRef) -> str:
                 future = url_futures.get(file)
                 return future.result() if future is not None else self.__signed_url_for_file(file)
 
-            open_file_decoder = make_file_decoder_opener(
+            open_any_file_decoder = make_file_decoder_opener(
                 FileDecodeParams(
                     signed_url_resolver=signed_url_resolver,
+                    refresh_signed_url=self.__signed_url_for_file,
                     cache_policy=cache_policy,
                     cache_dir=resolved_cache_dir,
                 )
             )
 
-            for batch in plan_execution.execute_read_plan(plan, projected, open_file_decoder):
-                yield batch_transforms.drop_row_number_column(batch)
+            def open_file_decoder(
+                group: ScanTaskGroup, partition: ReadPlanPartition, window: TimeWindow
+            ) -> FileDecoder:
+                decoder = open_any_file_decoder(group, partition, window)
+                if isinstance(decoder, McapFileDecoder):
+                    mcap_decoders.append(decoder)
+                return decoder
+
+            # Closed before the finally below runs, so by then every decoder is closed and its downloaded bytes are
+            # freed.
+            with contextlib.closing(plan_execution.execute_read_plan(plan, projected, open_file_decoder)) as batches:
+                for batch in batches:
+                    yield batch_transforms.drop_row_number_column(batch)
         finally:
             # Also runs when the caller stops iterating early or the read fails: URL fetches not yet started are
             # cancelled, and the call does not wait for those in flight.
             if url_executor is not None:
                 url_executor.shutdown(wait=False, cancel_futures=True)
+            if sum(decoder.downloaded_bytes for decoder in mcap_decoders) >= LARGE_READ_BYTES:
+                release_freed_memory()
 
     def set_unix_offset(self, anchor: Time) -> list[TimelineExtentRecord]:
         """Anchor this topic's data in its session to wall-clock time.

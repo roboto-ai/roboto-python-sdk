@@ -87,6 +87,13 @@ class FileDecodeParams:
     signed_url_resolver: ObjectSignedUrlResolver
     """Function that returns a signed download URL for each file the decoder reads."""
 
+    refresh_signed_url: typing.Optional[ObjectSignedUrlResolver] = None
+    """Function that signs a fresh download URL for a file whose URL expired while an MCAP decoder read it.
+
+    It must not return a URL it signed earlier. ``None`` makes an expired URL end the read with
+    :py:class:`~roboto.storage.SignedUrlExpiredError`.
+    """
+
 
 class FileDecoder(abc.ABC):
     """Decoder that reads the fields one file supplies to a partition as ``pyarrow.RecordBatch`` objects.

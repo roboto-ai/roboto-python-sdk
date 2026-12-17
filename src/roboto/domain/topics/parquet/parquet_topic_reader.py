@@ -65,6 +65,30 @@ class _ReadContext(typing.NamedTuple):
     fields: list[FieldSelection]
 
 
+def _schema_position(schema: pyarrow.Schema, path: collections.abc.Sequence[str]) -> tuple[int, ...]:
+    """Return the index of each of the path's components among its parent's fields, from the top-level column down.
+
+    Stops at the first component whose parent is not a struct, such as a field inside a list. A component the schema
+    lacks gets the index after its last sibling, so it sorts after them.
+    """
+    pa = import_optional_dependency("pyarrow", "analytics")
+
+    position: list[int] = []
+    fields: typing.Optional[list[pyarrow.Field]] = list(schema)
+    for component in path:
+        if fields is None:
+            break
+        names = [field.name for field in fields]
+        if component not in names:
+            position.append(len(names))
+            break
+        index = names.index(component)
+        position.append(index)
+        field_type = fields[index].type
+        fields = list(field_type) if pa.types.is_struct(field_type) else None
+    return tuple(position)
+
+
 class ParquetTopicReader(TopicReader):
     """Reader of topic data stored in Parquet files.
 
@@ -117,9 +141,9 @@ class ParquetTopicReader(TopicReader):
     ) -> collections.abc.Generator[tuple[Timestamp, dict[str, typing.Any]], None, None]:
         """Yield ``(timestamp, row)`` pairs from the Parquet file that stores the message paths, in file order.
 
-        A message path the file has no column for is left out of every row, and a row whose timestamp is null is
-        skipped; each logs a warning. As a generator, it raises each exception under Raises on the first iteration,
-        not when called.
+        Each row's keys, and the keys of each nested dictionary, follow the order of the file's schema. A message
+        path the file has no column for is left out of every row, and a row whose timestamp is null is skipped; each
+        logs a warning. As a generator, it raises each exception under Raises on the first iteration, not when called.
 
         Args:
             message_paths_to_representations: Message paths to read, each paired with the representation that stores
@@ -198,7 +222,8 @@ class ParquetTopicReader(TopicReader):
     ) -> tuple[pandas.Series, pandas.DataFrame]:
         """Read the requested rows of the Parquet file as a series of timestamps and a data frame.
 
-        A message path the file has no column for is left out of the data frame, with a logged warning.
+        The columns, and the fields of each struct cell, follow the order of the file's schema. A message path the
+        file has no column for is left out of the data frame, with a logged warning.
 
         Args:
             message_paths_to_representations: Message paths to read, as for ``get_data``.
@@ -422,6 +447,9 @@ class ParquetTopicReader(TopicReader):
                 "This is likely an issue with data ingestion. Please reach out to Roboto support.",
                 missing,
             )
+        # Roboto lists a topic's message paths in no fixed order, and read_row_group returns columns and struct
+        # children in the order it is asked for them, so sort the fields into the file's schema order.
+        fields.sort(key=lambda field: _schema_position(parquet_file.schema_arrow, field.path_in_schema))
         timestamp_selection = timestamp_message_path.to_field_selection()
 
         # The timestamp field is read even when it is not among the requested fields, to filter rows by time;

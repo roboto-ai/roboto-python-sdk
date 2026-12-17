@@ -23,9 +23,9 @@ def roboto_default_warning_behavior():
 
 
 class ExperimentalWarning(Warning):
-    """Warning category for experimental SDK APIs.
+    """Warning category reserved for Beta SDK APIs.
 
-    Unused: nothing in the SDK emits or subclasses this warning. ``experimental`` marks an API as experimental in its
+    Unused: nothing in the SDK emits or subclasses this warning. ``experimental`` marks an API as Beta in its
     docstring instead.
     """
 
@@ -34,9 +34,9 @@ _T = typing.TypeVar("_T")
 _C = typing.TypeVar("_C", bound=type)
 _F = typing.TypeVar("_F", bound=typing.Callable[..., typing.Any])
 
-_DEFAULT_MESSAGE = "{name} is experimental and may change or be removed without notice."
+_DEFAULT_MESSAGE = "``{name}`` may change or be removed without notice."
 
-_SPHINX_NOTICE = ".. warning:: **Experimental**: {message}\n\n"
+_SPHINX_NOTICE = ".. warning:: **Beta**: {message}\n\n"
 
 
 @typing.overload
@@ -60,19 +60,19 @@ def experimental(
     *,
     message: typing.Optional[str] = None,
 ) -> typing.Any:
-    """Mark a class, function, or method as experimental.
+    """Mark a class, function, or method as Beta: anyone can use it, and it may change or be removed without notice.
 
-    The SDK's own code uses it. Experimental APIs may be incomplete, subject to change, or removed without notice.
+    The SDK's own code uses it.
 
-    Prepends a ``.. warning::`` notice to the target's docstring, so documentation rendered from it and ``help()``
-    show the target as experimental, then returns the target itself. Apply it bare (``@experimental``), with the
+    Prepends a ``.. warning:: **Beta**:`` notice to the target's docstring, so documentation rendered from it and
+    ``help()`` show the target as Beta, then returns the target itself. Apply it bare (``@experimental``), with the
     notice text as its argument (``@experimental("...")``), or with the notice text as ``message``
     (``@experimental(message="...")``).
 
     Args:
         target: Object to mark when applied bare, or the notice text when called as ``@experimental("...")``.
-        message: Notice text. Defaults to ``"<qualified name of the target> is experimental and may change or be
-            removed without notice."``
+        message: Notice text, shown after the word "Beta". Defaults to the target's qualified name as inline code,
+            followed by "may change or be removed without notice."
 
     Raises:
         TypeError: The target is not callable, as when the decorator is placed above ``@property`` or

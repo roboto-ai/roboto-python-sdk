@@ -296,13 +296,18 @@ class SubmitStructuredQueryRequest(pydantic.BaseModel):
     include: list[str] = pydantic.Field(
         default_factory=list,
         description=(
-            "Experimental: this field may change or be removed without notice. Fields to add to each result, named "
-            "as the field each adds. ``preview`` (a result's video preview) is supported for the sessions, events, "
-            "and collections targets; naming a field the target does not support is refused. Where the caller may "
-            "not have a field (previews are enabled per org), each result carries it as null."
+            "Preview: has an effect only for the organizations and users that Roboto has turned result previews "
+            "on for, and may change or be removed without notice. Fields to add to each result, named as the field "
+            "each adds. ``preview`` (a result's video preview) is supported for the sessions, events, and "
+            "collections targets; naming a field the target does not support is refused. For a caller without "
+            "previews, each result carries ``preview`` as null."
         ),
     )
-    """Experimental. Fields to add to each result, such as ``preview``; each target allows its own."""
+    """Preview: has an effect only for the organizations and users that Roboto has turned result previews on for.
+
+    Fields to add to each result, such as ``preview``; each target allows its own. For a caller without previews, each
+    result carries ``preview`` as ``None``.
+    """
 
     query: QuerySpecification = pydantic.Field(description="The conditions, sorting behavior, and limit of this query.")
     """Condition, sort order, and maximum number of results of the query.
@@ -315,16 +320,17 @@ class SubmitStructuredQueryRequest(pydantic.BaseModel):
     value_counts: typing.Optional[ValueCountsSpec] = pydantic.Field(
         default=None,
         description=(
-            "Experimental: this field may change or be removed without notice. A field whose values to count over "
-            "this query's matching records. Read the counts with GET /v1/query/id/<query_id>/value-counts, which "
-            "is enabled per caller and refuses others with RobotoFeatureNotAvailableException. Supported for the "
-            "events, sessions, datasets, devices, collections, and files targets."
+            "Preview: has an effect only for the organizations and users that Roboto has turned value counts on "
+            "for, and may change or be removed without notice. A field whose values to count over this query's "
+            "matching records. Read the counts with GET /v1/query/id/<query_id>/value-counts, which refuses any "
+            "other caller with RobotoFeatureNotAvailableException. Supported for the events, sessions, datasets, "
+            "devices, collections, and files targets."
         ),
     )
-    """Experimental, and may change or be removed without notice.
+    """Preview: has an effect only for the organizations and users that Roboto has turned value counts on for.
 
     Field whose values to count over the records the query matches, or ``None`` to count none. Read the counts with
-    ``GET /v1/query/id/{query_id}/value-counts``. Only some callers may read them; any other caller gets
+    ``GET /v1/query/id/{query_id}/value-counts``, which refuses any other caller with
     ``RobotoFeatureNotAvailableException``. Supported for the ``Events``, ``Sessions``, ``Datasets``, ``Devices``,
     ``Collections``, and ``Files`` members of ``QueryTarget``.
     """

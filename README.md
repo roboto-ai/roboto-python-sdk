@@ -211,6 +211,15 @@ The CLI automatically checks for updates and notifies you when a new version is 
 
 Run `roboto upgrade` to upgrade it the way it was installed: a standalone binary is replaced in place, and a Homebrew install is upgraded with Homebrew. For a `.deb`, it prints the command that upgrades it.
 
+If `roboto upgrade` fails with "invalid choice: 'upgrade'", your CLI is version 0.57.0 or older, which has no `upgrade` command. Upgrade the CLI by hand once. After that, `roboto upgrade` works.
+
+To upgrade the CLI by hand, use the method you installed it with:
+
+- **Homebrew.** Run `brew upgrade roboto`.
+- **`.deb`.** Download the `.deb` for your platform from the [latest release](https://github.com/roboto-ai/roboto-python-sdk/releases/latest) page, and install it with `sudo apt install` and the file's path, for example `sudo apt install ./roboto-linux-x86_64_0.69.0.deb`.
+- **pip, pipx, or uv.** Run the command for your tool: `pip install --upgrade roboto`, `pipx upgrade roboto`, or `uv tool upgrade roboto`.
+- **Downloaded binary.** Delete the existing `roboto` binary, and then run the install command for your platform from the Linux, macOS, or Windows section of this document. To find the existing binary, run `which -a roboto` (`where.exe roboto` on Windows). The install command puts the new binary in `~/.local/bin` (`~\.local\bin` on Windows), and a binary in another directory on your `PATH` can run instead of the new one.
+
 ### Example
 
 The example below creates a new dataset and uploads a file to it. In a Python environment with the SDK installed, the same commands are available via `python -m roboto.cli`.
