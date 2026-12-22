@@ -13,6 +13,7 @@ import typing
 from ...compat import import_optional_dependency
 from ...http import RobotoClient
 from ...logging import default_logger
+from ...storage.cache import cache_policy_from_env, topic_data_cache_dir
 from ...time import (
     Time,
     to_epoch_nanoseconds,
@@ -70,16 +71,25 @@ class TopicDataService:
     It fetches the representations that hold each of a topic's message paths, keeps the message paths and
     representations a read asks for, and reads them with the reader for their storage format, MCAP or Parquet.
 
+    Each read of Parquet-stored data follows the cache policy ``ROBOTO_TOPIC_DATA_CACHE_POLICY`` names, as
+    :py:class:`~roboto.storage.CachePolicy` describes it, and ``adaptive`` when the variable is unset. Under
+    ``always``, the read also asks Roboto for the file's size, and downloads the file again when the cached copy has
+    another size.
+
     Args:
         roboto_client: Client to make requests to Roboto with.
-        cache_dir: Directory to download Parquet-stored topic data to and reuse it from. ``None`` uses
-            ``DEFAULT_CACHE_DIR``.
+        cache_dir: Directory to download Parquet-stored topic data to and reuse it from. ``None`` uses the
+            ``topic-data`` subdirectory of the directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's
+            per-user cache directory for ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
     """
 
     DEFAULT_CACHE_DIR: typing.ClassVar[pathlib.Path] = pathlib.Path.home() / ".cache" / "roboto" / "topic-data"
-    """Directory Parquet-stored topic data is downloaded to when no other is given: ``~/.cache/roboto/topic-data``."""
+    """Deprecated. Path ``~/.cache/roboto/topic-data``, whatever ``ROBOTO_CACHE_DIR`` names.
 
-    __cache_dir: pathlib.Path
+    No SDK method reads this attribute. The default cache directory is the one the ``cache_dir`` argument describes.
+    """
+
+    __cache_dir: typing.Optional[pathlib.Path]
     __roboto_client: RobotoClient
 
     def __init__(
@@ -88,7 +98,7 @@ class TopicDataService:
         cache_dir: typing.Union[str, pathlib.Path, None] = None,
     ):
         self.__roboto_client = roboto_client
-        self.__cache_dir = pathlib.Path(cache_dir) if cache_dir is not None else TopicDataService.DEFAULT_CACHE_DIR
+        self.__cache_dir = pathlib.Path(cache_dir) if cache_dir is not None else None
 
     def get_data(
         self,
@@ -146,7 +156,11 @@ class TopicDataService:
                 end_time=end_time_ns,
             )
         elif ParquetTopicReader.accepts(selected_mappings):
-            reader = ParquetTopicReader(self.__roboto_client, cache_dir=self.__resolve_cache_dir(cache_dir_override))
+            reader = ParquetTopicReader(
+                self.__roboto_client,
+                cache_dir=self.__resolve_cache_dir(cache_dir_override),
+                cache_policy=cache_policy_from_env(),
+            )
             timestamp_mapping = self.__find_timestamp_message_path_mapping(selected_mappings)
             yield from reader.get_data(
                 selected_mappings,
@@ -213,7 +227,11 @@ class TopicDataService:
                 end_time=end_time_ns,
             )
         elif ParquetTopicReader.accepts(selected_mappings):
-            reader = ParquetTopicReader(self.__roboto_client, cache_dir=self.__resolve_cache_dir(cache_dir_override))
+            reader = ParquetTopicReader(
+                self.__roboto_client,
+                cache_dir=self.__resolve_cache_dir(cache_dir_override),
+                cache_policy=cache_policy_from_env(),
+            )
             timestamp_mapping = self.__find_timestamp_message_path_mapping(selected_mappings)
             timestamps, df = reader.get_data_as_df(
                 selected_mappings,
@@ -236,7 +254,12 @@ class TopicDataService:
     def __resolve_cache_dir(self, cache_dir_override: typing.Union[str, pathlib.Path, None] = None) -> pathlib.Path:
         # Does not create the directory: the Parquet reader creates it only when it writes a file to it. Creating it
         # here would also create it for reads of MCAP-stored data, which never use it.
-        return pathlib.Path(cache_dir_override) if cache_dir_override is not None else self.__cache_dir
+        if cache_dir_override is not None:
+            return pathlib.Path(cache_dir_override)
+        if self.__cache_dir is not None:
+            return self.__cache_dir
+        # Resolved at each read, so a change to ROBOTO_CACHE_DIR after this service was built still applies.
+        return topic_data_cache_dir()
 
     def __filter_message_paths(
         self,

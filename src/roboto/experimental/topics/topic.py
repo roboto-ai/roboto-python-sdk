@@ -16,7 +16,6 @@ import pydantic
 
 from ...compat import import_optional_dependency
 from ...compat.memory import LARGE_READ_BYTES, release_freed_memory
-from ...config import resolve_cache_dir
 from ...domain.topics import (
     RepresentationStorageFormat,
     SchemaFieldRecord,
@@ -25,10 +24,9 @@ from ...domain.topics import (
     TopicIdentityRecord,
 )
 from ...domain.topics.record import FieldPath
-from ...env import RobotoEnv
 from ...http import RobotoClient
 from ...storage import CachePolicy
-from ...storage.cache import cached_file_is_current
+from ...storage.cache import cache_policy_from_env, cached_file_is_current, topic_data_cache_dir
 from ...time import Time, to_epoch_nanoseconds
 from . import batch_transforms, plan_execution
 from .decode import (
@@ -59,9 +57,6 @@ Give ``("pose", "position")`` for a nested field and ``("angular_velocity",)`` f
 one element of the field's ``path_in_schema``, so a component may itself contain a ``.``. A bare string raises
 ``TypeError``: it is a sequence of strings too, but splitting it on ``.`` would guess where components begin and end,
 and iterating it would address one field per character."""
-
-TOPIC_DATA_CACHE_SUBDIR = "topic-data"
-"""Name of the subdirectory of the local cache directory that holds the topic data files reads download."""
 
 _MAX_SIGNED_URL_WORKERS = 32
 """Maximum number of threads that fetch signed URLs for a read's files at once.
@@ -327,7 +322,7 @@ class Topic:
         schema_checksum: typing.Optional[str] = None,
         timeline_source_id: typing.Optional[str] = None,
         timeline_source_name: typing.Optional[str] = None,
-        cache_policy: CachePolicy = CachePolicy.ADAPTIVE,
+        cache_policy: typing.Optional[CachePolicy] = None,
         cache_dir: typing.Union[str, pathlib.Path, None] = None,
     ) -> collections.abc.Generator[tuple[Timestamp, dict[str, typing.Any]], None, None]:
         """Yield this topic's data within a time range, as ``(timestamp, record)`` pairs.
@@ -412,7 +407,7 @@ class Topic:
         timeline_source_id: typing.Optional[str] = None,
         timeline_source_name: typing.Optional[str] = None,
         flatten: bool = False,
-        cache_policy: CachePolicy = CachePolicy.ADAPTIVE,
+        cache_policy: typing.Optional[CachePolicy] = None,
         cache_dir: typing.Union[str, pathlib.Path, None] = None,
     ) -> pandas.DataFrame:
         """Return this topic's data within a time range as a pandas DataFrame.
@@ -507,7 +502,7 @@ class Topic:
         schema_checksum: typing.Optional[str] = None,
         timeline_source_id: typing.Optional[str] = None,
         timeline_source_name: typing.Optional[str] = None,
-        cache_policy: CachePolicy = CachePolicy.ADAPTIVE,
+        cache_policy: typing.Optional[CachePolicy] = None,
         cache_dir: typing.Union[str, pathlib.Path, None] = None,
     ) -> collections.abc.Generator["pyarrow.RecordBatch", None, None]:
         """Yield this topic's data within a time range, as Arrow record batches (``pyarrow.RecordBatch``).
@@ -563,7 +558,9 @@ class Topic:
                 no ``timeline_source_name``, uses the timeline source the schema marks as its default.
             timeline_source_name: Name of the timeline source, in place of ``timeline_source_id``.
             cache_policy: Whether each Parquet file is downloaded to the local cache before it is read, as
-                :py:class:`~roboto.storage.CachePolicy` describes. MCAP files are always read over HTTP.
+                :py:class:`~roboto.storage.CachePolicy` describes. ``None`` uses the policy
+                ``ROBOTO_TOPIC_DATA_CACHE_POLICY`` names, or ``ADAPTIVE`` when it is unset. MCAP files are always read
+                over HTTP.
             cache_dir: Directory to cache downloaded files in. ``None`` uses the ``topic-data`` subdirectory of the
                 directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory for
                 ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
@@ -656,17 +653,12 @@ class Topic:
 
         projected = plan_execution.projected_paths(plan, self.__schema_field_paths)
 
-        resolved_cache_dir = (
-            pathlib.Path(cache_dir)
-            if cache_dir is not None
-            # A RobotoEnv built here reads ROBOTO_CACHE_DIR as it is at this call, falling back to the operating
-            # system's per-user cache directory, which ensure_exists=False leaves uncreated.
-            else resolve_cache_dir(RobotoEnv(), ensure_exists=False) / TOPIC_DATA_CACHE_SUBDIR
-        )
+        resolved_cache_policy = cache_policy if cache_policy is not None else cache_policy_from_env()
+        resolved_cache_dir = pathlib.Path(cache_dir) if cache_dir is not None else topic_data_cache_dir()
 
         # Fetch the signed URLs of the files this read downloads all at once; each decoder waits only for its own
         # file's URL.
-        url_executor, url_futures = self.__prefetch_signed_urls(plan, cache_policy, resolved_cache_dir)
+        url_executor, url_futures = self.__prefetch_signed_urls(plan, resolved_cache_policy, resolved_cache_dir)
         mcap_decoders: list[McapFileDecoder] = []
         try:
 
@@ -678,7 +670,7 @@ class Topic:
                 FileDecodeParams(
                     signed_url_resolver=signed_url_resolver,
                     refresh_signed_url=self.__signed_url_for_file,
-                    cache_policy=cache_policy,
+                    cache_policy=resolved_cache_policy,
                     cache_dir=resolved_cache_dir,
                 )
             )

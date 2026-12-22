@@ -277,8 +277,9 @@ class MessagePath:
             start_time: Inclusive start of the time range, in nanoseconds since the Unix epoch or any value
                 :py:func:`~roboto.time.to_epoch_nanoseconds` accepts.
             end_time: Exclusive end of the time range, in the same form.
-            cache_dir: Directory to download the topic's data to. ``None`` uses
-                :py:attr:`~roboto.domain.topics.TopicDataService.DEFAULT_CACHE_DIR`.
+            cache_dir: Directory to download the topic's data to. ``None`` uses the ``topic-data`` subdirectory of the
+                directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory for
+                ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
 
         Yields:
             ``(timestamp, message)`` tuples within the time range.
@@ -330,8 +331,9 @@ class MessagePath:
             start_time: Inclusive start of the time range, in nanoseconds since the Unix epoch or any value
                 :py:func:`~roboto.time.to_epoch_nanoseconds` accepts.
             end_time: Exclusive end of the time range, in the same form.
-            cache_dir: Directory to download the topic's data to. ``None`` uses
-                :py:attr:`~roboto.domain.topics.TopicDataService.DEFAULT_CACHE_DIR`.
+            cache_dir: Directory to download the topic's data to. ``None`` uses the ``topic-data`` subdirectory of the
+                directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory for
+                ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
 
         Raises:
             ImportError: The ``roboto[analytics]`` extra is not installed.

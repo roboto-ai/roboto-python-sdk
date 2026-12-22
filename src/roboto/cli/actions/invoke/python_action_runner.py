@@ -30,6 +30,7 @@ from ....exceptions import RobotoNotFoundException
 from ....http import RobotoClient
 from .docker_action_runner import action_environment
 from .python_environment import python_environment_image
+from .topic_data_cache import TopicDataCacheMount
 from .workspace import Workspace
 
 _SCRIPT_PATH = "/roboto/action/main.py"
@@ -376,9 +377,16 @@ class PythonActionRunner:
         dry_run: bool = False,
         log_level: typing.Optional[str] = None,
         platform: typing.Optional[str] = None,
+        topic_data_cache: typing.Optional[TopicDataCacheMount] = None,
     ):
         self.workspace = workspace
         """Local directories and files the action reads and writes, mounted into the container."""
+
+        self.topic_data_cache = topic_data_cache
+        """Topic data cache of this machine, mounted into the container beside the workspace.
+
+        ``None`` mounts none, so topic data the action downloads stays in the workspace and is deleted with it.
+        """
 
         self.python_file = python_file
         """Python file that ``release.executable.python`` in ``action.json`` names, run as a script."""
@@ -400,6 +408,7 @@ class PythonActionRunner:
             roboto_config=roboto_config,
             dry_run=dry_run,
             log_level=log_level,
+            topic_data_cache=topic_data_cache,
         )
         """Environment variables set in the container, written on the ``docker run`` command line."""
         # As on Roboto, parameters are in the environment, not in a file.
@@ -422,9 +431,10 @@ class PythonActionRunner:
     def run_command(self, image_uri: str) -> list[str]:
         """Return the ``docker run`` command that runs the file in ``image_uri``.
 
-        The container runs as the current user and group, so files the action writes are owned by that user, and the
-        workspace is mounted at its own path, so the paths in the ``ROBOTO_*`` variables resolve inside it. Secrets
-        are named with ``-e NAME`` and no value, which Docker takes from its own environment.
+        The container runs as the current user and group, so files the action writes are owned by that user. The
+        workspace and, when the run has one, the topic data cache are mounted at the paths they have on this machine,
+        so the paths in the ``ROBOTO_*`` variables resolve inside the container. Secrets are named with ``-e NAME`` and
+        no value, which Docker takes from its own environment.
         """
         cmd = ["docker", "run", "--rm", "-i", "--name", self.container_name]
         # A terminal only when there is one: `docker run -t` refuses to start with stdin or stdout redirected.
@@ -451,6 +461,8 @@ class PythonActionRunner:
             "-w",
             str(self.workspace.output_dir),
         ]
+        if self.topic_data_cache is not None:
+            cmd += ["-v", self.topic_data_cache.volume()]
         for key, value in self.env_vars.items():
             cmd += ["-e", f"{key}={value}"]
         for key in self.secret_env:

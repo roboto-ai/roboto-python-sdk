@@ -20,20 +20,14 @@ from ....formats.parquet import (
     compute_time_filter_mask,
     extract_timestamp_field,
     extract_timestamps,
-    parquet_file_from_url,
+    open_parquet_file,
     resolve_columns,
     select_fields,
     should_read_row_group,
 )
 from ....http import RobotoClient
 from ....logging import default_logger
-from ....storage.cache import (
-    COLUMN_COUNT_LOCAL_CACHE_THRESHOLD,
-    CachePolicy,
-    FetchMode,
-    choose_fetch_mode,
-    download_to_cache,
-)
+from ....storage.cache import CachePolicy
 from ..record import (
     CanonicalDataType,
     MessagePathMetadataWellKnown,
@@ -102,13 +96,17 @@ class ParquetTopicReader(TopicReader):
 
     Args:
         roboto_client: Client to make requests to Roboto with.
-        cache_dir: Directory to keep downloaded Parquet files in. A file already there is read from it; a file not
-            there is downloaded to it when the read requests at least 10 message paths
-            (:py:const:`~roboto.storage.cache.COLUMN_COUNT_LOCAL_CACHE_THRESHOLD`), and read over HTTP otherwise.
-            ``None`` caches nothing.
+        cache_dir: Directory to keep downloaded Parquet files in, each named
+            ``<representation_id>_<file_id>.parquet``. ``None`` caches nothing, whatever ``cache_policy`` says.
+        cache_policy: Whether each file is downloaded to ``cache_dir`` before it is read, as
+            :py:class:`~roboto.storage.CachePolicy` describes. ``ADAPTIVE`` counts each message path the read
+            requests as one column. Under ``ALWAYS``, the reader also asks Roboto for the file's size: it downloads
+            the file again when the cached copy has another size, and raises ``ValueError`` when a download has
+            another size.
     """
 
     __cache_dir: typing.Optional[pathlib.Path]
+    __cache_policy: CachePolicy
     __roboto_client: RobotoClient
 
     @staticmethod
@@ -128,9 +126,11 @@ class ParquetTopicReader(TopicReader):
         self,
         roboto_client: RobotoClient,
         cache_dir: typing.Optional[pathlib.Path] = None,
+        cache_policy: CachePolicy = CachePolicy.ADAPTIVE,
     ):
         self.__roboto_client = roboto_client
         self.__cache_dir = cache_dir
+        self.__cache_policy = cache_policy
 
     def get_data(
         self,
@@ -331,76 +331,45 @@ class ParquetTopicReader(TopicReader):
         signed_url_response = self.__roboto_client.get(f"v1/files/{file_id}/signed-url")
         return signed_url_response.to_dict(json_path=["data", "url"])
 
-    def __parquet_file_from_remote_streaming(self, representation: RepresentationRecord) -> pyarrow.parquet.ParquetFile:
-        """Open a Parquet file over HTTP via a signed URL (no local download)."""
-        signed_url = self.__get_signed_url_for_representation_file(representation)
-        return parquet_file_from_url(signed_url)
-
-    def __cached_outfile_for(self, representation: RepresentationRecord) -> pathlib.Path:
-        """Return the local cache path for a representation.
-
-        Raises ``RuntimeError`` when ``cache_dir`` is ``None``.
-        """
+    def __cached_outfile_for(self, representation: RepresentationRecord) -> typing.Optional[pathlib.Path]:
+        """Return the local cache path for a representation, or ``None`` when the reader has no cache directory."""
         if self.__cache_dir is None:
-            raise RuntimeError("Expected self.__cache_dir to be set")
+            return None
         return self.__cache_dir / OUTFILE_NAME_PATTERN.format(
             repr_id=representation.representation_id,
             file_id=representation.association.association_id,
         )
 
+    def __expected_file_size(self, representation: RepresentationRecord) -> typing.Optional[int]:
+        """Fetch the size in bytes that a cached copy of the representation's file must have, under ``ALWAYS``.
+
+        Under every other policy, or without a cache directory, makes no request and returns ``None``, which turns
+        off the size checks in ``open_parquet_file``.
+        """
+        if self.__cache_dir is None or self.__cache_policy is not CachePolicy.ALWAYS:
+            return None
+
+        association = representation.association
+        if association.association_type != AssociationType.File:
+            # Only a file has a file record. Opening data stored in anything else raises NotImplementedError when its
+            # signed URL is requested.
+            return None
+
+        return self.__roboto_client.get(f"v1/files/record/{association.association_id}").to_dict(
+            json_path=["data", "size"]
+        )
+
     def __open_parquet_file(
         self, representation: RepresentationRecord, estimated_column_count: int
     ) -> pyarrow.parquet.ParquetFile:
-        """Open the representation's Parquet file from the first of these sources that applies.
-
-        1. With ``cache_dir`` set and the file already in the cache, the cached copy, however many columns the read
-           needs.
-        2. With ``cache_dir`` set and ``estimated_column_count`` at least 10
-           (:py:const:`~roboto.storage.cache.COLUMN_COUNT_LOCAL_CACHE_THRESHOLD`), a copy downloaded to the cache.
-        3. Otherwise, the remote file, read over HTTP without writing to disk.
-        """
-        mode = choose_fetch_mode(
-            policy=CachePolicy.ADAPTIVE if self.__cache_dir is not None else CachePolicy.NEVER,
-            already_cached=self.__cache_dir is not None and self.__cached_outfile_for(representation).exists(),
+        """Open the representation's Parquet file from the cache, a new download, or HTTP, as the policy selects."""
+        return open_parquet_file(
+            url_provider=lambda: self.__get_signed_url_for_representation_file(representation),
+            cache_outfile=self.__cached_outfile_for(representation),
+            policy=self.__cache_policy,
             estimated_column_count=estimated_column_count,
+            size_bytes=self.__expected_file_size(representation),
         )
-
-        if mode is FetchMode.CACHED:
-            logger.debug("Using already-cached Parquet file for representation '%s'", representation.representation_id)
-            return self.__parquet_file_from_local_cache(representation)
-
-        if mode is FetchMode.DOWNLOAD:
-            logger.debug(
-                "Downloading Parquet file to local cache (%d message paths >= %d threshold)",
-                estimated_column_count,
-                COLUMN_COUNT_LOCAL_CACHE_THRESHOLD,
-            )
-            return self.__parquet_file_from_local_cache(representation)
-
-        logger.debug(
-            "Using remote HTTP for Parquet file (%d message paths < %d threshold, or no cache_dir)",
-            estimated_column_count,
-            COLUMN_COUNT_LOCAL_CACHE_THRESHOLD,
-        )
-        return self.__parquet_file_from_remote_streaming(representation)
-
-    def __parquet_file_from_local_cache(self, representation: RepresentationRecord) -> pyarrow.parquet.ParquetFile:
-        """Download the Parquet file to ``<cache_dir>/<repr_id>_<file_id>.parquet`` unless it is there, and open it.
-
-        Threads in one process that ask for the same file wait on a lock keyed on its cache path, so the file is
-        downloaded once. The download is written to a temporary file and renamed into place when complete, so no
-        reader in any process finds a partial file at the cache path.
-        """
-        pq = import_optional_dependency("pyarrow.parquet", "analytics")
-
-        outfile = self.__cached_outfile_for(representation)
-        if not outfile.exists():
-            download_to_cache(
-                lambda: self.__get_signed_url_for_representation_file(representation),
-                outfile,
-            )
-
-        return pq.ParquetFile(outfile)
 
     def __prepare_read(
         self,

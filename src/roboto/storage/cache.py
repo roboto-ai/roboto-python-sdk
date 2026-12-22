@@ -15,9 +15,14 @@ import urllib.request
 import uuid
 import weakref
 
+from ..config import resolve_cache_dir
+from ..env import RobotoEnv, RobotoEnvKey
 from ..logging import default_logger
 
 logger = default_logger()
+
+TOPIC_DATA_CACHE_SUBDIR = "topic-data"
+"""Name of the subdirectory of the local cache directory that topic data files are downloaded to."""
 
 COLUMN_COUNT_LOCAL_CACHE_THRESHOLD = 10
 """Number of columns at or above which a ``CachePolicy.ADAPTIVE`` read downloads a file.
@@ -45,6 +50,43 @@ class CachePolicy(str, enum.Enum):
 
     NEVER = "never"
     """Every file is read over HTTP; the local cache is neither read nor written."""
+
+
+def topic_data_cache_dir() -> pathlib.Path:
+    """Return the directory a topic data read downloads files to, and reuses them from, when the caller names none.
+
+    :py:meth:`~roboto.domain.topics.Topic.get_data` and :py:meth:`~roboto.domain.topics.Topic.get_data_as_df` find
+    their default cache directory through it, so most code never calls it. The directory is the ``topic-data``
+    subdirectory of the directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory
+    for ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset. The environment is read at each call, and the directory is not
+    created.
+    """
+    return resolve_cache_dir(RobotoEnv(), ensure_exists=False) / TOPIC_DATA_CACHE_SUBDIR
+
+
+def cache_policy_from_env() -> CachePolicy:
+    """Return the cache policy ``ROBOTO_TOPIC_DATA_CACHE_POLICY`` names, or ``CachePolicy.ADAPTIVE`` when it names none.
+
+    :py:meth:`~roboto.domain.topics.Topic.get_data` and :py:meth:`~roboto.domain.topics.Topic.get_data_as_df` read the
+    policy of each read through it, so most code never calls it.
+
+    Reads the environment at call time, ignoring case and surrounding whitespace in the value. A non-empty value that
+    is not a ``CachePolicy`` value returns ``ADAPTIVE``, and logs a warning naming the variable and the value.
+    """
+    raw = os.environ.get(RobotoEnvKey.TopicDataCachePolicy.value, "").strip()
+    if not raw:
+        return CachePolicy.ADAPTIVE
+    try:
+        return CachePolicy(raw.lower())
+    except ValueError:
+        logger.warning(
+            "%s=%r is not one of %s; using %r.",
+            RobotoEnvKey.TopicDataCachePolicy.value,
+            raw,
+            ", ".join(repr(policy.value) for policy in CachePolicy),
+            CachePolicy.ADAPTIVE.value,
+        )
+        return CachePolicy.ADAPTIVE
 
 
 class FetchMode(enum.Enum):

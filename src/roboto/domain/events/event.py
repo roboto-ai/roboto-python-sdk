@@ -83,7 +83,8 @@ class GetDataArgs:
     cache_dir: typing.Union[str, pathlib.Path, None] = None
     """Directory to download the topic's data to.
 
-    ``None`` uses :py:attr:`~roboto.domain.topics.TopicDataService.DEFAULT_CACHE_DIR`.
+    ``None`` uses the ``topic-data`` subdirectory of the directory ``ROBOTO_CACHE_DIR`` names, or of the operating
+    system's per-user cache directory for ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
     """
 
 
@@ -737,8 +738,9 @@ class Event:
             topic_name: Name of the topic to read, when the event's associations span more than one topic or the
                 event is on a file.
             topic_data_service: Ignored. The data is read with a service that uses this event's ``roboto_client``.
-            cache_dir: Directory to download the topic's data to. ``None`` uses
-                :py:attr:`~roboto.domain.topics.TopicDataService.DEFAULT_CACHE_DIR`.
+            cache_dir: Directory to download the topic's data to. ``None`` uses the ``topic-data`` subdirectory of the
+                directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory for
+                ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
             strict_associations: Has no effect. The event's message paths, topics, or file choose the topic as
                 described above, whatever is passed.
 
@@ -810,8 +812,9 @@ class Event:
             topic_name: Name of the topic to read, when the event's associations span more than one topic or the
                 event is on a file.
             topic_data_service: Ignored. The data is read with a service that uses this event's ``roboto_client``.
-            cache_dir: Directory to download the topic's data to. ``None`` uses
-                :py:attr:`~roboto.domain.topics.TopicDataService.DEFAULT_CACHE_DIR`.
+            cache_dir: Directory to download the topic's data to. ``None`` uses the ``topic-data`` subdirectory of the
+                directory ``ROBOTO_CACHE_DIR`` names, or of the operating system's per-user cache directory for
+                ``roboto`` when ``ROBOTO_CACHE_DIR`` is unset.
             strict_associations: Has no effect. The event's message paths, topics, or file choose the topic as
                 described above, whatever is passed.
 

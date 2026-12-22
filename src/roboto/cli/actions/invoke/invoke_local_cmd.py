@@ -7,6 +7,7 @@
 import argparse
 import os
 import pathlib
+import typing
 
 from ....action_runtime import (
     ActionRuntimeException,
@@ -41,6 +42,7 @@ from .python_action_runner import (
     PythonActionRunner,
     run_limits,
 )
+from .topic_data_cache import TopicDataCacheMount
 from .validation import (
     resolve_organization,
     validate_parameters,
@@ -73,7 +75,10 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
     4. An action reference with ``--workspace-dir``: the action fetched from Roboto, run in that directory, which is
        kept after the run.
 
-    Each run first empties the workspace directory.
+    Each run first empties the workspace directory, which deletes any topic data an earlier run downloaded there. With
+    ``--keep-topic-data``, topic data stored as Parquet is kept outside the workspace instead, in the ``topic-data``
+    subdirectory of the Roboto cache directory, which the container then shares with this machine. A later run given
+    the flag reads it from there, unless Roboto reports another size for the file.
 
     An invalid input specification, such as ``--file-path`` without ``--dataset``, exits with status 2 after
     ``parser.error`` prints the usage text and the reason to stderr. Ctrl-C while the action runs stops the container,
@@ -144,10 +149,18 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
 
     dataset_id = getattr(args, "dataset_id", None) or actions.InvocationDataSource.unspecified().data_source_id
 
+    topic_data_cache: typing.Optional[TopicDataCacheMount] = None
+    if args.keep_topic_data:
+        topic_data_cache = TopicDataCacheMount.prepare(roboto_cache_dir)
+        print(
+            f"Parquet topic data that the action downloads is kept in {topic_data_cache.topic_data_dir} across runs. "
+            "Delete that directory to free its space."
+        )
+
     release = action_source.action_config.release if action_source.action_config else None
     # local_python_file is set only with a release; checking both narrows release's type.
     if python_file is not None and release is not None:
-        _run_python_action(args, context, release, python_file, workspace, org_id, dataset_id)
+        _run_python_action(args, context, release, python_file, workspace, org_id, dataset_id, topic_data_cache)
         return
 
     runner = DockerActionRunner(
@@ -158,6 +171,7 @@ def invoke_local(args: argparse.Namespace, context: CLIContext, parser: argparse
         provided_params=provided_params,
         cleanup_workdir=is_temp_workdir,
         roboto_config=context.roboto_config,
+        topic_data_cache=topic_data_cache,
         dry_run=getattr(args, "dry_run", False),
         log_level=args.log_level,
     )
@@ -174,6 +188,7 @@ def _run_python_action(
     workspace: Workspace,
     org_id: str,
     dataset_id: str,
+    topic_data_cache: typing.Optional[TopicDataCacheMount],
 ) -> None:
     """Run a local action's Python file in Roboto's Python environment, limited as its runner would limit it.
 
@@ -185,6 +200,8 @@ def _run_python_action(
         workspace: Workspace already holding the run's parameters and input data.
         org_id: ID of the organization the action runs in.
         dataset_id: ID of the dataset passed to the action in ``ROBOTO_DATASET_ID``.
+        topic_data_cache: Topic data cache of this machine for the container to share, or ``None`` for a run
+            without ``--keep-topic-data``.
 
     Raises:
         SystemExit: The run ends with a non-zero exit code, which the command then ends with.
@@ -215,6 +232,7 @@ def _run_python_action(
         dataset_id=dataset_id,
         roboto_config=context.roboto_config,
         limits=limits,
+        topic_data_cache=topic_data_cache,
         dry_run=getattr(args, "dry_run", False),
         log_level=args.log_level,
         platform=args.platform,
@@ -339,6 +357,16 @@ def invoke_local_parser(parser: argparse.ArgumentParser) -> None:
             "Docker network to run in. Defaults to ``bridge``, the closest a local run gets to Roboto, where an action "
             "reaches Roboto's API and storage, and the internet too only when "
             "``release.launch_requirements.egress`` is ``open``. ``none`` cuts off every request, Roboto's included."
+        ),
+    )
+    parser.add_argument(
+        "--keep-topic-data",
+        action="store_true",
+        help=(
+            "Keep the topic data the action reads, and reuse it in later runs given this flag. The first run "
+            "downloads the topic data to a local cache; later runs read from the cache. Best for repeated runs that "
+            "read much of a topic's data. ``roboto cache clear`` deletes the cached data. The action's image needs "
+            "the Roboto SDK of this version or later."
         ),
     )
     parser.add_argument(

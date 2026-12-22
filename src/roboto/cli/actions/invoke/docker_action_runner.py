@@ -17,6 +17,7 @@ from ....action_runtime import (
 from ....config import RobotoConfig
 from ....env import RobotoEnvKey
 from .action_resolution import ActionSource
+from .topic_data_cache import TopicDataCacheMount
 from .workspace import Workspace
 
 
@@ -28,12 +29,14 @@ def action_environment(
     roboto_config: RobotoConfig,
     dry_run: bool,
     log_level: typing.Optional[str],
+    topic_data_cache: typing.Optional[TopicDataCacheMount] = None,
 ) -> dict[str, str]:
     """Build the environment variables a locally run action reads, with values for this run.
 
     These are the ``ROBOTO_*`` variables that name the workspace's directories and files, the organization and
     dataset, and the endpoint and API key to make requests to Roboto with, plus one ``ROBOTO_PARAM_<name>`` for each
     parameter value given. ``HOME`` is the workspace root. ``ROBOTO_LOG_LEVEL`` is set only when ``log_level`` is.
+    ``ROBOTO_CACHE_DIR`` and ``ROBOTO_TOPIC_DATA_CACHE_POLICY`` are set only for a run with a ``topic_data_cache``.
     """
     # No invocation exists in Roboto for a local run, so ROBOTO_INVOCATION_ID is a fixed placeholder.
     env_vars = {
@@ -52,6 +55,9 @@ def action_environment(
         RobotoEnvKey.RobotoEnv.value: f"LOCAL ({socket.getfqdn()})",
         "HOME": str(workspace.root),
     }
+
+    if topic_data_cache is not None:
+        env_vars.update(topic_data_cache.environment())
 
     if log_level is not None:
         env_vars[RobotoEnvKey.LogLevel.value] = log_level
@@ -80,9 +86,16 @@ class DockerActionRunner:
         roboto_config: RobotoConfig,
         dry_run: bool = False,
         log_level: typing.Optional[str] = None,
+        topic_data_cache: typing.Optional[TopicDataCacheMount] = None,
     ):
         self.workspace = workspace
         """Local directories and files the action reads and writes, mounted into the container."""
+
+        self.topic_data_cache = topic_data_cache
+        """Topic data cache of this machine, mounted into the container beside the workspace.
+
+        ``None`` mounts none, so topic data the action downloads stays in the workspace and is deleted with it.
+        """
 
         self.action_source = action_source
         """Action to run: one defined in a local directory, or one fetched from Roboto."""
@@ -126,8 +139,8 @@ class DockerActionRunner:
         """Build the ``docker run`` command for this run.
 
         The container runs as the current user and group, so files the action writes are owned by that user. The
-        workspace is mounted at the same path it has on this machine, so the paths in the ``ROBOTO_*`` variables
-        resolve inside the container.
+        workspace and, when the run has one, the topic data cache are mounted at the paths they have on this machine,
+        so the paths in the ``ROBOTO_*`` variables resolve inside the container.
         """
         image_name = self.__resolve_image()
         env_vars = action_environment(
@@ -138,6 +151,7 @@ class DockerActionRunner:
             roboto_config=self.roboto_config,
             dry_run=self.dry_run,
             log_level=self.log_level,
+            topic_data_cache=self.topic_data_cache,
         )
 
         cmd = ["docker", "run", "--rm", "-i"]
@@ -151,6 +165,8 @@ class DockerActionRunner:
             "-v",
             f"{self.workspace.root}:{self.workspace.root}",
         ]
+        if self.topic_data_cache is not None:
+            cmd += ["-v", self.topic_data_cache.volume()]
 
         container_parameters = self.action_source.container_params
 

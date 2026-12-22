@@ -182,6 +182,16 @@ class RobotoEnvKey(StrEnum):
     ``1`` when the action's :py:attr:`~roboto.domain.actions.Action.requires_downloaded_inputs` is true, and ``0``
     otherwise. Either way, the action learns what it was invoked on from its input manifest."""
 
+    TopicDataCachePolicy = f"{ROBOTO_ENV_VAR_PREFIX}TOPIC_DATA_CACHE_POLICY"
+    """Cache policy that ``roboto actions invoke-local --keep-topic-data`` sets, to ``always``, for the action it runs.
+
+    One of ``always``, ``adaptive`` or ``never``, as :py:class:`~roboto.storage.CachePolicy` describes them.
+    :py:meth:`~roboto.domain.topics.Topic.get_data`, :py:meth:`~roboto.domain.topics.Topic.get_data_as_df`, and the
+    methods of the same names on a message path or an event read it each time they read Parquet-stored topic data. So
+    does each read of a ``roboto.experimental.topics.Topic``, such as a session's topic, that is given no
+    ``cache_policy``. Unset or empty uses ``adaptive``. Any other value uses ``adaptive`` and logs a warning. The rows
+    read are the same for every value, unless the file has changed since a copy of it was cached."""
+
     @staticmethod
     def for_parameter(param_name: str) -> str:
         """Return the name of the environment variable that holds the value of action parameter ``param_name``.

@@ -4,6 +4,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import collections.abc
 import datetime
 import json
 import typing
@@ -19,6 +20,24 @@ from ...http import RobotoClient
 from ...logging import default_logger
 
 logger = default_logger()
+
+# IAM policies read "*" and "?" as wildcards and "$" as the start of a policy variable.
+_CHARACTERS_WITH_MEANING_IN_IAM_POLICIES = "*?$"
+
+
+def _check_key_prefix(prefix: str) -> str:
+    if not prefix.endswith("/") or prefix.startswith("/"):
+        raise ValueError(f"S3 key prefix '{prefix}' must end with '/' and must not start with '/', as in 'logs/2026/'")
+    if any(character in prefix for character in _CHARACTERS_WITH_MEANING_IN_IAM_POLICIES):
+        raise ValueError(f"S3 key prefix '{prefix}' must not contain '*', '?' or '$'")
+    return prefix
+
+
+S3KeyPrefix = typing.Annotated[str, pydantic.AfterValidator(_check_key_prefix)]
+"""A folder in an S3 bucket, such as ``logs/2026/``.
+
+Ends with ``/`` and does not start with one, and holds no ``*``, ``?`` or ``$``.
+"""
 
 
 class S3BucketHealthCheck(pydantic.BaseModel):
@@ -70,6 +89,9 @@ class S3BucketIntegrationRecord(pydantic.BaseModel):
 
     readonly: bool
     """Whether Roboto has read-only access to the bucket."""
+
+    allowed_prefixes: list[str] = pydantic.Field(default_factory=list)
+    """Key prefixes that Roboto may use in the bucket, such as ``logs/2026/``. Empty means the whole bucket."""
 
     status: str
     """Result of the most recent health check.
@@ -123,6 +145,18 @@ class RegisterS3IntegrationRequest(pydantic.BaseModel):
     ``False`` grants read-write access and makes the bucket the organization's default bucket for new datasets' files.
     Only a Roboto administrator can register a read-only bucket.
     """
+
+    allowed_prefixes: list[S3KeyPrefix] = pydantic.Field(default_factory=list)
+    """Key prefixes to limit Roboto to, such as ``logs/2026/``. Empty grants access to the whole bucket.
+
+    Only a read-only bucket can be limited, because Roboto chooses the keys it writes to a read-write bucket.
+    """
+
+    @pydantic.model_validator(mode="after")
+    def _limit_only_readonly_buckets(self) -> "RegisterS3IntegrationRequest":
+        if self.allowed_prefixes and not self.readonly:
+            raise ValueError("allowed_prefixes can be set only on a read-only bucket")
+        return self
 
 
 class RegisterS3IntegrationResponse(pydantic.BaseModel):
@@ -186,6 +220,7 @@ class S3IntegrationService:
         bucket_name: str,
         transfer_accelerated: bool = False,
         readonly: bool = False,
+        allowed_prefixes: typing.Optional[collections.abc.Sequence[str]] = None,
     ):
         """Register an S3 bucket with an organization and grant Roboto access to it.
 
@@ -208,8 +243,11 @@ class S3IntegrationService:
                 method does not turn acceleration on.
             readonly: Whether to grant Roboto read-only access to the bucket. ``False`` grants read-write access and
                 makes the bucket the organization's default bucket for new datasets' files.
+            allowed_prefixes: Key prefixes to limit Roboto to, each ending in ``/``. ``None`` or empty grants access
+                to the whole bucket. Requires ``readonly``.
 
         Raises:
+            pydantic.ValidationError: A prefix is malformed, or the bucket is limited to prefixes and not read-only.
             RobotoInvalidRequestException: AWS cannot identify the credentials, or they belong to an account other
                 than ``account_id``.
             ValueError: The account does not own a bucket named ``bucket_name``.
@@ -235,6 +273,16 @@ class S3IntegrationService:
 
             >>> service.register_bucket(
             ...     org_id="og_12345", account_id="123456789012", bucket_name="my-readonly-bucket", readonly=True
+            ... )
+
+            Register a bucket in which Roboto may read only two folders:
+
+            >>> service.register_bucket(
+            ...     org_id="og_12345",
+            ...     account_id="123456789012",
+            ...     bucket_name="my-shared-bucket",
+            ...     readonly=True,
+            ...     allowed_prefixes=["robots/logs/", "robots/maps/"],
             ... )
         """
         logger.info("Checking that you have access to the specified account and bucket")
@@ -268,6 +316,7 @@ class S3IntegrationService:
                 aws_region=aws_region,
                 transfer_accelerated=transfer_accelerated,
                 readonly=readonly,
+                allowed_prefixes=list(allowed_prefixes or []),
             ),
         ).to_record(RegisterS3IntegrationResponse)
 
