@@ -40,7 +40,7 @@ class TokenContext(pydantic.BaseModel):
     api_scopes: set[ApiScope]
     """API scopes the token holds, which limit the requests it can authenticate.
 
-    A token created without scopes holds every scope.
+    A token created without scopes holds the ones :py:meth:`~roboto.auth.scope.ApiScope.all` returns.
     """
 
     enabled: bool = True

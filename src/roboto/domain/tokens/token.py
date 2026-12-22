@@ -10,7 +10,7 @@ import typing
 from ...auth.scope import ApiScope
 from ...exceptions import RobotoDomainException
 from ...http import RobotoClient
-from .operations import CreateTokenRequest
+from .operations import CreateTokenRequest, SetTokenApiScopesRequest
 from .record import TokenRecord
 
 
@@ -52,7 +52,7 @@ class Token:
             name: Human-readable name of the token.
             description: Human-readable description of the token.
             expiry_days: Number of days the token stays valid, counted from its creation.
-            api_scopes: API scopes the token is limited to. ``None`` or an empty set grants every scope.
+            api_scopes: API scopes the token is limited to. ``None`` or an empty set leaves it unlimited.
             roboto_client: Client to make requests to Roboto with. Defaults to one configured from the environment,
                 by :py:meth:`~roboto.http.RobotoClient.from_env`.
 
@@ -198,6 +198,37 @@ class Token:
             >>> token = Token.from_id("to_12345").enable()
         """
         self.__roboto_client.post(f"v1/tokens/id/{self.token_id}/enable")
+        return self
+
+    def set_api_scopes(self, api_scopes: collections.abc.Collection[ApiScope]) -> "Token":
+        """Replace the token's API scopes, keeping its secret and expiry.
+
+        The change applies from the token's next request. Devices and actions cannot change a token's scopes: Roboto
+        rejects the call when it is made with a device's token or from within an action.
+
+        Args:
+            api_scopes: API scopes the token holds from now on, at least one. Scopes left out are removed. Pass
+                :py:meth:`~roboto.auth.scope.ApiScope.all` to stop limiting the token.
+
+        Returns:
+            This instance, with its record updated from Roboto's response.
+
+        Raises:
+            RobotoUnauthorizedException: The token would be able to do more than the credential making the request, or
+                a device or an action made the call.
+            pydantic.ValidationError: ``api_scopes`` is empty. Raised before anything is sent to Roboto.
+
+        Examples:
+            Let a token that uploads data also create devices:
+
+            >>> from roboto.auth.scope import ApiScope
+            >>> token = Token.from_id("to_12345")
+            >>> token = token.set_api_scopes(ApiScope.minimal_uploader() | {ApiScope.DevicesCreate})
+        """
+        request = SetTokenApiScopesRequest(api_scopes=set(api_scopes))
+        self.__record = self.__roboto_client.put(f"v1/tokens/id/{self.token_id}/scopes", data=request).to_record(
+            TokenRecord
+        )
         return self
 
     def to_dict(self) -> dict[str, typing.Any]:

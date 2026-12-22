@@ -15,6 +15,7 @@ from .operations import (
     CreateCredentialRequestResult,
     CreateTokenRequest,
     ExchangeCredentialRequestCode,
+    SetTokenApiScopesRequest,
 )
 from .record import TokenContext, TokenRecord
 from .token import Token
@@ -25,6 +26,7 @@ __all__ = [
     "CreateCredentialRequestResult",
     "ExchangeCredentialRequestCode",
     "CreateTokenRequest",
+    "SetTokenApiScopesRequest",
     "Token",
     "TokenRecord",
     "TokenContext",

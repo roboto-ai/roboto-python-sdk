@@ -655,7 +655,7 @@ class Device:
             expiry_days: Number of days the token stays valid, counted from its creation.
             name: Human-readable name of the token. ``None`` names it ``<org_id>_<device_id>``.
             description: Human-readable description of the token.
-            api_scopes: API scopes the token is limited to. ``None`` or an empty collection grants every scope. The
+            api_scopes: API scopes the token is limited to. ``None`` or an empty collection leaves it unlimited. The
                 token cannot be granted more than the credential creating it holds.
 
         Returns:

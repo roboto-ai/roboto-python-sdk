@@ -281,10 +281,17 @@ class RobotoApiVersion(StrEnum):
     the same reference, and ``false`` otherwise.
     """
 
+    v2026_12_21 = "2026-12-21"
+    """An access token's scopes can include :py:attr:`~roboto.auth.scope.ApiScope.DevicesCreate`.
+
+    A client on an older API version, whose ``ApiScope`` cannot parse ``devices.create``, receives only a token's other
+    scopes when it fetches or lists tokens. The token can still create devices.
+    """
+
     @staticmethod
     def latest() -> RobotoApiVersion:
         """Return the newest API version this release of the SDK knows."""
-        return RobotoApiVersion.v2026_12_02
+        return RobotoApiVersion.v2026_12_21
 
     def is_latest(self) -> bool:
         """Return whether this version is the one ``latest`` returns."""

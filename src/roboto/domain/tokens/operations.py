@@ -27,7 +27,7 @@ class CreateTokenRequest(pydantic.BaseModel):
     api_scopes: typing.Optional[set[ApiScope]] = pydantic.Field(
         default=None, description="Optional set of API scopes to grant this token."
     )
-    """API scopes the token is limited to. ``None`` or an empty set grants every scope.
+    """API scopes the token is limited to. ``None`` or an empty set leaves it unlimited.
 
     The token cannot be granted more than the credential creating it holds.
     """
@@ -42,6 +42,18 @@ class CreateTokenRequest(pydantic.BaseModel):
 
     name: str = pydantic.Field(description="A human-readable name for this token.")
     """Human-readable name of the token."""
+
+
+class SetTokenApiScopesRequest(pydantic.BaseModel):
+    """Request body for :py:meth:`~roboto.domain.tokens.Token.set_api_scopes`.
+
+    Building it with an empty ``api_scopes`` raises ``pydantic.ValidationError``.
+    """
+
+    api_scopes: set[ApiScope] = pydantic.Field(
+        min_length=1, description="API scopes the token holds from now on, replacing the ones it held."
+    )
+    """API scopes the token holds from now on, replacing the ones it held."""
 
 
 class CreateCredentialRequest(pydantic.BaseModel):

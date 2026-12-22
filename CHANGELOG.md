@@ -1,5 +1,10 @@
 # Changelog
 
+# 0.72.0
+## Features Added
+  - `ApiScope.DevicesCreate` (`"devices.create"`) lets a restricted access token create devices, but not read, update or delete them. `ApiScope.minimal_uploader()` does not include it: pass `ApiScope.minimal_uploader() | {ApiScope.DevicesCreate}` for an uploader that registers new devices.
+  - `Token.set_api_scopes` replaces the scopes of a token already issued, keeping its secret and expiry. Devices and actions cannot call it.
+
 # 0.71.0
 ## Breaking Changes
   - Removed modules that were deleted from the SDK's source in 2024 but were still shipped in the package. Code that imports them stops importing. Import `RobotoCommand` and `RobotoCommandSet` from `roboto.cli.command` instead of `roboto.cli.command.model`; `QuerySpecification` and `SortDirection` from `roboto.query` instead of `roboto.query.query`; `RobotoSearch` from `roboto` instead of `roboto.query.roboto_search`; and `Match` from `roboto.analytics.signal_similarity` instead of `roboto.query.signal_similarity`. `roboto.serde`, `roboto.query.precanned` and `QuerySignal` have no replacement.

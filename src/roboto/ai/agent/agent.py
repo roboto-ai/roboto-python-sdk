@@ -330,7 +330,8 @@ class Agent:
             RobotoInvalidRequestException: ``values`` names a variable the agent does not have, leaves out a
                 required variable that has no default, or gives an ID-typed variable an ID that names no resource
                 in the agent's organization.
-            RobotoNotFoundException: The agent has been deleted, or the caller cannot see it.
+            RobotoNotFoundException: The agent has been deleted, or the caller cannot see it; or the agent uses a skill
+                that was deleted or that the caller cannot see, or pins a version of a skill that was deleted.
             RobotoUnauthorizedException: The caller is a guest of the agent's organization and holds no role that
                 lets them use AI.
 
