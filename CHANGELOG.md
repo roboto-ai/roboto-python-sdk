@@ -1,5 +1,9 @@
 # Changelog
 
+# 0.73.1
+## Bugs Fixed
+  - The SDK can be installed with `filelock` 4.x. It required 3.x, which has no release that fixes CVE-2026-112940 and related advisories. `filelock` 4.3.0 and later fix them, and need Python 3.11 or later. If a lockfile or an existing environment holds `filelock` at 3.x, upgrade it along with `roboto`.
+
 # 0.73.0
 ## Features Added
   - `roboto actions invoke-local --keep-topic-data` caches the topic data an action reads, so later runs given the flag read it from the local cache. Best for iterating locally on actions that read a fair amount of topic data per invocation. Topics stored as MCAP are not cached. The action's image needs this SDK version or later. `roboto cache clear` deletes cached topic data and any downloaded input files.

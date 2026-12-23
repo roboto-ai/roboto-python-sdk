@@ -28,7 +28,7 @@
 //     "falkordb~=1.0",
 //     "fastmcp~=3.4",
 //     "fastparquet>=2024.11.0",
-//     "filelock~=3.15",
+//     "filelock~=4.7",
 //     "fsspec[http]>=2025.5.1",
 //     "httpx>=0.27",
 //     "ipython~=8.28",
@@ -2361,19 +2361,19 @@
           "artifacts": [
             {
               "algorithm": "sha256",
-              "hash": "65ff0d0190ea42038b32bda4b77834fb05be2cad4c5b9b01aa4dfb3614536e52",
-              "url": "https://files.pythonhosted.org/packages/15/df/31098c5aeb4d966b553641472bd55fcf5fdfac953549894b8a765ba44e91/filelock-3.32.7-py3-none-any.whl"
+              "hash": "4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b",
+              "url": "https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "37b8a3d9811b0f9aef7e5ec5c71bb320de52df51e6ca9bcd6f5ad81187660da7",
-              "url": "https://files.pythonhosted.org/packages/0f/59/e19834834cb01a32febfbb0f8a23a9088088f5d45991824ff2bc3b5e8acb/filelock-3.32.7.tar.gz"
+              "hash": "e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076",
+              "url": "https://files.pythonhosted.org/packages/fd/31/6a97257d2f6c287adae314ac5cdaf20fd89d700497daacbb16b9fa415b73/filelock-4.7.0.tar.gz"
             }
           ],
           "project_name": "filelock",
           "requires_dists": [],
-          "requires_python": ">=3.10",
-          "version": "3.32.7"
+          "requires_python": ">=3.11",
+          "version": "4.7.0"
         },
         {
           "artifacts": [
@@ -9200,7 +9200,7 @@
     "falkordb~=1.0",
     "fastmcp~=3.4",
     "fastparquet>=2024.11.0",
-    "filelock~=3.15",
+    "filelock~=4.7",
     "fsspec[http]>=2025.5.1",
     "httpx>=0.27",
     "ipython~=8.28",

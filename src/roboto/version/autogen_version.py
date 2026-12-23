@@ -1,4 +1,4 @@
-AUTOGEN_VERSION = "0.73.0"
+AUTOGEN_VERSION = "0.73.1"
 
 __all__= ("AUTOGEN_VERSION",)
     
